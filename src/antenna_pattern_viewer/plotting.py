@@ -91,6 +91,62 @@ def _axial_ratio_db(right, left):
     return 20 * np.log10((r_mag + l_mag) / np.maximum(np.abs(r_mag - l_mag), min_val))
 
 
+def set_trace_name(line, name: str) -> None:
+    """
+    Give a line a descriptive name that tools can address it by even when
+    its legend label is hidden (comparison plots label one trace per
+    pattern). Read back with trace_name().
+    """
+    line.apv_trace_name = str(name)
+
+
+def trace_name(line) -> str:
+    """The name cursors and markers use for a line: set_trace_name's, else its label."""
+    name = getattr(line, 'apv_trace_name', None)
+    if name:
+        return name
+    label = line.get_label() or ''
+    return '' if label.startswith('_') else label
+
+
+def statistic_reduce(stack, value_type: str, statistic: str,
+                     percentile_range: Tuple[float, float] = (25, 75)):
+    """
+    Reduce ``stack`` along its first axis to one statistic.
+
+    Returns (values, name, is_spread). Mean and RMS of gain are taken on
+    linear power and converted back to dB; median and percentiles are order
+    statistics; 'std' and 'percentile' return a spread (sigma, or upper
+    minus lower percentile) rather than a level.
+    """
+    stack = np.asarray(stack, dtype=float)
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return _statistic_reduce(stack, value_type, statistic, percentile_range)
+
+
+def _statistic_reduce(stack, value_type, statistic, percentile_range):
+    if statistic == 'mean':
+        if value_type == 'gain':
+            with np.errstate(divide='ignore'):
+                return 10.0 * np.log10(np.mean(10.0 ** (stack / 10.0), axis=0)), 'Mean', False
+        return np.mean(stack, axis=0), 'Mean', False
+    if statistic == 'rms':
+        if value_type == 'gain':
+            power = 10.0 ** (stack / 10.0)
+            with np.errstate(divide='ignore'):
+                return 10.0 * np.log10(np.sqrt(np.mean(power ** 2, axis=0))), 'RMS', False
+        return np.sqrt(np.mean(stack ** 2, axis=0)), 'RMS', False
+    if statistic == 'median':
+        return np.median(stack, axis=0), 'Median', False
+    if statistic == 'std':
+        return np.std(stack, axis=0), 'Std dev of', True
+    if statistic == 'percentile':
+        lo, hi = percentile_range
+        spread = np.percentile(stack, hi, axis=0) - np.percentile(stack, lo, axis=0)
+        return spread, f"{lo:g}–{hi:g} percentile spread of", True
+    raise ValueError(f"Invalid statistic: {statistic}")
+
+
 def resolve_directions(pattern, theta, phi) -> List[Tuple[int, int, float, float]]:
     """
     Grid directions nearest to every requested (theta, phi) pair.
@@ -537,8 +593,10 @@ def plot_multiple_patterns(
     With ``x_axis='frequency'`` every pattern is drawn against its own
     frequencies (the patterns need not share a frequency grid) in each
     direction of ``theta_angles`` x ``phi_angles``, for ``component``; the
-    ``frequencies`` argument is not used. The theta-axis comparison draws
-    the co-polar component (and cross-polar) as it always has.
+    ``frequencies`` argument is not used. Against theta, each pattern's
+    entry in ``frequencies`` may be one frequency or a list; every one is
+    drawn in every phi cut, for ``component`` (with its cross component when
+    ``show_cross_pol``).
 
     Args:
         patterns: List of FarFieldSpherical objects
@@ -611,14 +669,17 @@ def plot_multiple_patterns(
             cx = (frequency_response(pattern, theta_angles, phi, cross, value_type,
                                      unwrap_phase)[1] if with_cross else None)
             x = freqs / 1e6
-            for k, (_t, _p, values) in enumerate(co):
+            for k, (t, p, values) in enumerate(co):
+                name = f"{label}: {direction_label(t, p)}" if len(co) > 1 else label
                 line = ax.plot(x, values, '-', gid=label, color=color,
                                label=label if k == 0 else "_nolegend_")[0]
+                set_trace_name(line, name)
                 if k == 0:
                     legend_handles.append(line)
                 if cx is not None:
                     cx_line = ax.plot(x, cx[k][2], '--', gid=label, color=color,
                                       label=f"{label} (cross-pol)" if k == 0 else "_nolegend_")[0]
+                    set_trace_name(cx_line, f"{name} (cross-pol)")
                     if k == 0:
                         legend_handles.append(cx_line)
         ax.set_xlabel('Frequency (MHz)')
@@ -636,115 +697,61 @@ def plot_multiple_patterns(
         finish_layout(fig)
         return fig, ax
 
-    # Process each pattern
-    for i, (pattern, label, color, freq, phi) in enumerate(
-            zip(patterns, labels, colors, frequencies, phi_angles)):
+    # Process each pattern: every selected frequency in every selected phi
+    # cut, for the chosen component. One colour and one legend entry per
+    # pattern; every trace carries a descriptive name (trace_name) so
+    # cursors and markers can address it.
+    main = component if component in CROSS_COMPONENT else 'e_co'
+    cross = CROSS_COMPONENT[main]
+    if value_type not in ('gain', 'phase', 'axial_ratio'):
+        raise ValueError(f"Invalid value_type: {value_type}")
+    with_cross = show_cross_pol and value_type != 'axial_ratio'
+    for pattern, label, color, freq, phi in zip(patterns, labels, colors, frequencies, phi_angles):
+        wanted_freqs = [None] if freq is None else list(np.atleast_1d(freq))
+        freq_idx = []
+        for f in wanted_freqs:
+            idx = 0 if f is None else int(find_nearest(pattern.frequencies, f)[1])
+            if idx not in freq_idx:
+                freq_idx.append(idx)
+        co_all = _component_values(pattern, main, value_type, freq_idx, unwrap_phase)
+        cx_all = (_component_values(pattern, cross, value_type, freq_idx, unwrap_phase)
+                  if with_cross else None)
+        phi_values = pattern.phi_angles if phi is None else np.atleast_1d(phi)
+        phi_idx = []
+        for p in phi_values:
+            idx = int(find_nearest(pattern.phi_angles, p)[1])
+            if idx not in phi_idx:
+                phi_idx.append(idx)
+        many = len(freq_idx) * len(phi_idx) > 1
+        first = True
+        for fi in freq_idx:
+            co_data = co_all[fi]
+            cx_data = cx_all[fi] if cx_all is not None else None
+            if value_type == 'phase' and normalize_phase is not False:
+                # Reference: boresight of the first phi cut at this frequency
+                ref_theta = np.asarray(pattern.get_theta_for_phi(0), dtype=float)
+                ref = int(np.argmin(np.abs(ref_theta)))
+                co_data = co_data - co_data[ref, 0]
+                if cx_data is not None:
+                    cx_data = cx_data - cx_data[ref, 0]
+            for pj in phi_idx:
+                phi_theta = pattern.get_theta_for_phi(pj)
+                where = (f"f={pattern.frequencies[fi] / 1e6:.1f} MHz, "
+                         f"φ={float(pattern.phi_angles[pj]):.1f}°")
+                name = f"{label}: {where}" if many else label
+                co_line = ax.plot(phi_theta, co_data[:, pj], '-', gid=label, color=color,
+                                  label=label if first else "_nolegend_")[0]
+                set_trace_name(co_line, name)
+                if first:
+                    legend_handles.append(co_line)
+                if cx_data is not None:
+                    cx_line = ax.plot(phi_theta, cx_data[:, pj], '--', gid=label, color=color,
+                                      label=f"{label} (cross-pol)" if first else "_nolegend_")[0]
+                    set_trace_name(cx_line, f"{name} (cross-pol)")
+                    if first:
+                        legend_handles.append(cx_line)
+                first = False
 
-        # Get data arrays based on value_type from pattern
-        has_uniform_theta = pattern.has_uniform_theta
-        if has_uniform_theta:
-            theta_angles = pattern.theta_angles
-        else:
-            theta_angles = None  # Will get per-phi
-        
-        # Select frequency
-        if freq is None:
-            # Default to first frequency
-            freq_value = pattern.frequencies[0]
-            freq_idx = 0
-        else:
-            # Find nearest frequency
-            freq_value, freq_idx = find_nearest(pattern.frequencies, freq)
-        
-        # Select phi angles
-        phi_angles_to_plot = phi if phi is not None else pattern.phi_angles
-        
-        # Get data for co-pol
-        if value_type == 'gain':
-            co_pol_data = _component_values(pattern, 'e_co', 'gain', [freq_idx])[freq_idx]
-            if show_cross_pol:
-                cx_pol_data = _component_values(pattern, 'e_cx', 'gain', [freq_idx])[freq_idx]
-        elif value_type == 'phase':
-            co_pol_data = _component_values(pattern, 'e_co', 'phase', [freq_idx], unwrap_phase)[freq_idx]
-            if show_cross_pol:
-                cx_pol_data = _component_values(pattern, 'e_cx', 'phase', [freq_idx], unwrap_phase)[freq_idx]
-
-            # Apply phase normalization if requested
-            if normalize_phase is not False:
-                # boresight (theta=0) and first phi angle
-                ref_phi_idx = 0
-                if has_uniform_theta:
-                    ref_theta_idx = np.argmin(np.abs(theta_angles))
-                else:
-                    phi_theta = pattern.get_theta_for_phi(ref_phi_idx)
-                    ref_theta_idx = np.argmin(np.abs(phi_theta))
-
-                # Get reference phase at the specified point
-                ref_phase_co = co_pol_data[ref_theta_idx, ref_phi_idx]
-
-                # Normalize co-pol data
-                co_pol_data = co_pol_data - ref_phase_co
-
-                # Normalize cross-pol data if present
-                if show_cross_pol:
-                    ref_phase_cx = cx_pol_data[ref_theta_idx, ref_phi_idx]
-                    cx_pol_data = cx_pol_data - ref_phase_cx
-
-        elif value_type == 'axial_ratio':
-            co_pol_data = _component_values(pattern, 'e_co', 'axial_ratio', [freq_idx])[freq_idx]
-            show_cross_pol = False  # No cross-pol for axial ratio
-        else:
-            raise ValueError(f"Invalid value_type: {value_type}")
-        
-        # Plot co-pol for each phi angle
-        for phi_idx, phi_val in enumerate(phi_angles_to_plot):
-            if phi_val not in pattern.phi_angles:
-                # Find nearest phi angle
-                phi_val, phi_idx_actual = find_nearest(pattern.phi_angles, phi_val)
-            else:
-                phi_idx_actual = np.where(pattern.phi_angles == phi_val)[0][0]
-
-            # Get theta array for this phi cut
-            if has_uniform_theta:
-                phi_theta = theta_angles
-            else:
-                phi_theta = pattern.get_theta_for_phi(phi_idx_actual)
-
-            line_label = label
-
-            # Only first phi angle gets a label
-            if phi_idx > 0:
-                line_label = "_nolegend_"
-
-            co_line = ax.plot(
-                phi_theta,
-                co_pol_data[:, phi_idx_actual],
-                '-',  # Solid line for co-pol
-                gid=label,
-                color=color,
-                label=line_label
-            )[0]
-
-            # Add to legend handles for first phi angle
-            if phi_idx == 0:
-                # Add to custom legend
-                legend_handles.append(co_line)
-
-            # Plot cross-pol if enabled
-            if show_cross_pol:
-                cx_line = ax.plot(
-                    phi_theta,
-                    cx_pol_data[:, phi_idx_actual],
-                    '--',
-                    gid=label,  # Dashed line for cross-pol
-                    color=color,
-                    label=f"{label} (cross-pol)" if phi_idx == 0 else "_nolegend_"
-                )[0]
-
-                # Add to legend handles for first phi angle
-                if phi_idx == 0:
-                    legend_handles.append(cx_line)
-    
     # Set plot labels and grid
     ax.set_xlabel('Theta (degrees)')
     
@@ -1571,10 +1578,19 @@ def plot_pattern_2d_polar(
     colorbar: bool = True,
     vmin: Optional[float] = None,
     vmax: Optional[float] = None,
-    cmap: str = 'turbo'
+    cmap: str = 'turbo',
+    statistic: Optional[str] = None,
+    percentile_range: Tuple[float, float] = (25, 75),
 ) -> Tuple[plt.Figure, Optional[Any]]:
     """
     Create a 2D color plot of the antenna pattern using polar projection.
+
+    With ``statistic`` set, ``frequency`` may be a list and the map shows,
+    at every (theta, phi), that statistic across the selected frequencies:
+    'mean', 'median' or 'rms' (mean and RMS of gain are taken on linear
+    power, as in plot_pattern_statistics), 'std' (the standard deviation)
+    or 'percentile' (the spread between the two percentiles of
+    ``percentile_range``).
     
     Automatically detects if pattern data is in 'central' format (common for antenna
     measurements) and temporarily converts to 'sided' format for proper 2D polar 
@@ -1645,10 +1661,17 @@ def plot_pattern_2d_polar(
 
     # Handle frequency selection
     frequencies = plot_pattern.frequencies
-    if frequency is None:
+    if statistic is not None:
+        wanted = [frequencies[0]] if frequency is None else list(np.atleast_1d(frequency))
+        stat_idx = sorted({int(find_nearest(frequencies, f)[1]) for f in wanted})
+        freq_idx = stat_idx[0]
+        selected_frequency = frequencies[freq_idx]
+    elif frequency is None:
         freq_idx = 0
         selected_frequency = frequencies[0]
     else:
+        if not np.isscalar(frequency):
+            frequency = list(frequency)[0]
         selected_frequency, freq_idx = find_nearest(frequencies, frequency)
 
     # Extract data based on value_type and component
@@ -1673,8 +1696,21 @@ def plot_pattern_2d_polar(
         comp_label = component.replace('_', '-').upper()
         default_title = f'{comp_label} Phase at {selected_frequency/1e9:.2f} GHz'
 
-    # apply normalization if requested
-    if normalize and value_type == 'gain':
+    spread = False
+    if statistic is not None:
+        stack = np.asarray(data_3d[stat_idx, :, :], dtype=float)
+        plot_data, stat_name, spread = statistic_reduce(stack, value_type, statistic,
+                                                        percentile_range)
+        what = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'Axial Ratio'}[value_type]
+        lo, hi = frequencies[stat_idx[0]] / 1e9, frequencies[stat_idx[-1]] / 1e9
+        default_title = (f"{stat_name} {what} across {len(stat_idx)} frequencies "
+                         f"({lo:.2f}–{hi:.2f} GHz)")
+        value_type_label = f"{stat_name} {what.lower()}"
+
+    # apply normalization if requested (a spread has no reference to normalize to)
+    if spread:
+        pass
+    elif normalize and value_type == 'gain':
         peak_value = np.max(plot_data)
         plot_data = plot_data - peak_value
     elif normalize and value_type == 'phase':
@@ -1770,8 +1806,11 @@ def plot_pattern_2d_polar(
     # Add colorbar with improved formatting
     cbar = None
     if colorbar:
-        cbar = plt.colorbar(im, ax=ax, shrink=0.8, pad=0.1, format='%.1f')
-        cbar.set_label(f'{value_type.capitalize()} ({units})')
+        cbar = ax.figure.colorbar(im, ax=ax, shrink=0.8, pad=0.1, format='%.1f')
+        if statistic is not None:
+            cbar.set_label(f'{value_type_label} ({units})')
+        else:
+            cbar.set_label(f'{value_type.capitalize()} ({units})')
         cbar.ax.tick_params(labelsize=9)
     
     # Adjust layout

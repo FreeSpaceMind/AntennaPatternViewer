@@ -178,13 +178,20 @@ class CursorTracker:
         self.canvas.draw_idle()
 
     # ------------------------------------------------------------ helpers
+    @staticmethod
+    def _line_name(line) -> str:
+        """The trace's name (comparison traces without a legend label have one too)."""
+        from .plotting import trace_name
+        return trace_name(line)
+
     def _nearest(self, ax, event):
         """Nearest sample of any visible trace on ``ax``, in display space."""
         if event.x is None or event.y is None:
             return None
         best = None
         for line in ax.get_lines():
-            if not line.get_visible() or line.get_label().startswith('_'):
+            name = self._line_name(line)
+            if not line.get_visible() or not name:
                 continue
             xy = line.get_xydata()
             if xy.size == 0:
@@ -197,7 +204,7 @@ class CursorTracker:
             i = int(np.argmin(d2))
             if best is None or d2[i] < best[0]:
                 theta, value = xy[finite][i]
-                best = (d2[i], float(theta), float(value), line.get_label())
+                best = (d2[i], float(theta), float(value), name)
         if best is None or best[0] > 30 ** 2:      # within 30 px of a sample
             return None
         return best[1], best[2], best[3]

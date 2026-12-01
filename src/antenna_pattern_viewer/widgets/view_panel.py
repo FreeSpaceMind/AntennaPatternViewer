@@ -22,6 +22,8 @@ from ..plot_views import (DEFAULT_VIEW, X_AXES, get_view, view_for, views_for_ax
 STATISTICS_HINTS = {
     'theta': "Across the selected φ cuts at the first selected frequency "
              "(across frequencies when a single cut is selected).",
+    '2d_polar': "Across the selected frequencies, at every θ, φ. Percentile and std "
+                "show the spread.",
     'frequency': "Across the selected θ × φ directions, at each frequency.",
 }
 
@@ -312,7 +314,8 @@ class ViewPanel(QWidget):
         self.theta_group.setVisible(against_frequency)
         self.sweep_row.setVisible(view.layout == 'sweep')
         self.stats_group.setEnabled(view.statistics)
-        self.statistics_hint.setText(STATISTICS_HINTS[view.x_axis])
+        self.statistics_hint.setText(STATISTICS_HINTS.get(view.layout,
+                                                          STATISTICS_HINTS[view.x_axis]))
 
     def connect_signals(self):
         """Connect to data model signals."""

@@ -371,7 +371,20 @@ class PlotWidget(QWidget):
                     component=component, value_type=value_type, statistic=statistic_type,
                     percentile_range=percentile_range, show_range=show_range, ax=self.ax)
 
-            # Statistics plot (the single-axes formats it was written for)
+            # Statistics on the 2D polar map: a map of the statistic across
+            # the selected frequencies at every (theta, phi)
+            elif statistics_enabled and view.statistics and view.layout == '2d_polar':
+                vmin, vmax = self.get_colorbar_limits()
+                _fig, cbar = plot_pattern_2d_polar(
+                    pattern=pattern, frequency=frequencies, component=component,
+                    value_type=value_type, ax=self.ax, unwrap_phase=unwrap_phase,
+                    normalize=self.normalize_check.isChecked(),
+                    interpolation='bicubic' if self.smooth_check.isChecked() else 'none',
+                    vmin=vmin, vmax=vmax, statistic=statistic_type,
+                    percentile_range=percentile_range)
+                self.current_colorbar = cbar
+
+            # Statistics plot across phi cuts or frequencies against theta
             elif statistics_enabled and view.statistics:
                 # Determine statistic_over based on what's selected
                 if isinstance(phi_angles, list) and len(phi_angles) > 1:
@@ -583,7 +596,8 @@ class PlotWidget(QWidget):
             # Same for frequencies - wrap in list per pattern
             num_patterns = len(patterns)
             phi_angles_per_pattern = [phi_angles] * num_patterns
-            freq_per_pattern = [frequencies[0] if frequencies else None] * num_patterns
+            # Every selected frequency, as for a single pattern
+            freq_per_pattern = [list(frequencies) if frequencies else None] * num_patterns
 
             # Use plot_multiple_patterns for comparison
             plot_multiple_patterns(
