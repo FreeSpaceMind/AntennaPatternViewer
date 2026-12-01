@@ -228,6 +228,15 @@ Recent files, favorite directories, and the last browsed directory are persisted
 
 The View Panel controls how the active pattern is visualized in the 2D and 3D plot widgets.
 
+The **X-axis** selector in Plot Settings decides what the 2D plot is drawn against, and the selection lists follow it:
+
+| X-axis | Traces | Lists shown |
+|--------|--------|-------------|
+| **Theta** | One trace per selected frequency and φ cut, against θ (the classic pattern cut) | Frequency, Phi |
+| **Frequency** | One trace per selected direction, every selected θ in every selected φ cut, against frequency in MHz over all the pattern's frequencies | Theta, Phi |
+
+Processing, comparison, statistics, cursors, styles, axis limits, plot-data export and sessions all work on either axis.
+
 ### Frequency Selection
 
 A multi-select list widget showing all frequencies in the active pattern (displayed as `{freq} MHz`).
@@ -238,7 +247,19 @@ A multi-select list widget showing all frequencies in the active pattern (displa
 | **Select All** button | Selects all frequencies |
 | **Clear All** button | Deselects all frequencies |
 
-If no frequency is explicitly selected, the first frequency is used by default.
+If no frequency is explicitly selected, the first frequency is used by default. The list is hidden when the X-axis is Frequency, since every frequency is then plotted; use the X-axis limit fields on the plot strip to zoom into a band.
+
+### Theta Angle Selection
+
+Shown when the X-axis is Frequency. A multi-select list of the pattern's θ angles (for a pattern whose cuts are sampled differently, the first cut's angles; each cut then uses its nearest sample). Each selected θ is plotted in each selected φ cut.
+
+| Control | Description |
+|---------|-------------|
+| **Theta list** | Click to select; Ctrl+click or Shift+click for multiple |
+| **Boresight** button | Selects θ = 0 only |
+| **Clear All** button | Deselects all theta angles |
+
+Boresight (the θ nearest 0) is selected when a pattern loads, and is used when nothing is selected.
 
 ### Phi Angle Selection
 
@@ -256,11 +277,12 @@ If no phi angle is explicitly selected, the first phi angle is used by default.
 
 | Control | Options | Description |
 |---------|---------|-------------|
-| **Format** | `1D Cut`, `2D Polar` | Selects whether to plot Cartesian 1D cuts or a 2D polar color map |
+| **X-axis** | `Theta`, `Frequency` | What the plot is drawn against (see above). Switching keeps the format where the other axis has it (Amplitude + Phase stays Amplitude + Phase), otherwise returns to the format last used on that axis |
+| **Format** | Theta: `1D Cut`, `2D Polar`, `Polar Cut`, `Amplitude + Phase`, `Small Multiples`; Frequency: `Frequency Response`, `Amplitude + Phase`, `Small Multiples`, `Cut Metrics` | The layout; see [Formats](#2d-plot) |
 | **Value** | `Gain`, `Phase`, `Axial Ratio` | The quantity to plot on the y-axis (1D) or as color (2D) |
 | **Component** | `Co-pol`, `Cross-pol`, `E-theta`, `E-phi` | Which field component to display |
 | **Show Cross-Pol** | Checkbox | When checked, overlays the cross-polarization component on the same axes as the main component |
-| **Unwrap Phase** | Checkbox | When checked and plotting phase, removes $2\pi$ discontinuities by applying `numpy.unwrap` along the theta axis |
+| **Unwrap Phase** | Checkbox | When checked and plotting phase, removes $2\pi$ discontinuities by applying `numpy.unwrap` along the x axis (theta, or frequency) |
 
 #### Component mapping
 
@@ -275,7 +297,7 @@ The component dropdown maps to internal field accessors:
 
 ### Statistics Group
 
-When multiple phi cuts are selected, statistical analysis can be performed across them.
+When multiple phi cuts are selected, statistical analysis can be performed across them. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. The group is available for the 1D Cut, 2D Polar and Frequency Response formats.
 
 | Control | Description |
 |---------|-------------|
@@ -300,7 +322,7 @@ Given $N$ selected phi cuts with gain values $G_1(\theta), G_2(\theta), \ldots, 
 
 | Control | Description |
 |---------|-------------|
-| **Enable Multi-Pattern Plot** | Checkbox (default: on). When enabled and comparison patterns exist, overlays them on the same axes as the active pattern |
+| **Enable Multi-Pattern Plot** | Checkbox (default: on). When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Against frequency each pattern is drawn over its own frequencies, so the patterns need not share a frequency grid |
 | **Status label** | Shows compatibility information between the active pattern and comparison set |
 
 **Status label color coding:**
@@ -722,13 +744,23 @@ The primary visualization widget, powered by matplotlib. It renders either 1D Ca
 | **Polar Cut** | The selected cuts on a polar axes with θ as the angle and the value as the radius: the classic antenna polar chart. A sided pattern is closed into full great circles (θ from −180° to 180°) so each cut is a complete ring; boresight is at the top and positive θ runs clockwise. For gain the radial axis runs from the peak down 40 dB; the Radial limit fields on the strip override it |
 | **Amplitude + Phase** | Gain over phase for the same cuts in two stacked panels sharing θ. The Y-axis fields apply to the amplitude panel; markers and masks go on it too |
 | **Small Multiples** | One panel per selected frequency, each showing the selected φ cuts, with shared axes so panels compare directly. Markers, masks and cursors work per panel |
-| **Frequency Sweep** | A pattern metric against frequency, one trace per selected φ cut. The **Sweep metric** combo (shown only for this format) offers peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint), boresight cross-polar discrimination and first null depth. Metrics are read from each cut the way the markers read them |
+
+Against **frequency** (X-axis = Frequency):
+
+| Format | What it shows |
+|--------|---------------|
+| **Frequency Response** | Gain, phase or axial ratio against frequency at each selected direction (θ, φ), co-pol solid and cross-pol dotted. Normalize puts the highest plotted gain at 0 dB, or the first trace's phase at the lowest frequency at 0°. Supports statistics across the directions and pattern comparison |
+| **Amplitude + Phase** | Gain over phase against frequency for the same directions, in two stacked panels sharing the frequency axis |
+| **Small Multiples** | One panel per selected φ cut, each showing the selected θ directions, with shared axes |
+| **Cut Metrics** | A pattern metric against frequency, one trace per selected φ cut (formerly *Frequency Sweep*). The **Sweep metric** combo (shown only for this format) offers peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint), boresight cross-polar discrimination and first null depth. Metrics are read from each cut the way the markers read them |
+
+Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Markers and masks are defined in θ and are offered only on the theta formats; cursors read the frequency in MHz on the frequency formats.
 
 **Plot strip:** the row under the canvas holds Grid, Legend, Normalize, Smooth (2D only), the axis limit fields, Reset Scale, Export Plot Data and Style…. Axis limits are remembered per loaded pattern and survive processing toggles, so a MARS on/off comparison keeps its scale.
 
 ### Plot Style Dialog
 
-**Style…** on the plot strip opens a floating, non-modal dialog. It takes no room from the layout, can be moved beside the plot, and every edit applies live. There is one style per plot format (1D cut, 2D polar, near field); the dialog shows which one it is editing.
+**Style…** on the plot strip opens a floating, non-modal dialog. It takes no room from the layout, can be moved beside the plot, and every edit applies live. There is one style per plot format (1D cut, 2D polar, frequency response, …, near field); the dialog shows which one it is editing.
 
 | Tab | Controls |
 |-----|----------|
@@ -751,7 +783,7 @@ The readout under the strip lists one line per marked trace. It has a fixed heig
 
 ### Cursors
 
-**Cursors** on the plot strip (1D cuts) enables a data tip that follows the mouse and reports the trace, θ and value of the nearest sample. A left click pins cursor A; a second click pins cursor B and shows Δθ and Δvalue between them, both on the plot and in the readout under the strip. A third click starts a new pair; a right click clears. The two cursors may sit on different traces, which is how you read a co/cross ratio or the difference between two cuts at the same angle. Cursors are ignored while the toolbar's zoom or pan tool is active, and pinned cursors survive replots and processing changes.
+**Cursors** on the plot strip (the Cartesian formats on either axis) enables a data tip that follows the mouse and reports the trace, θ (or frequency) and value of the nearest sample. A left click pins cursor A; a second click pins cursor B and shows Δθ and Δvalue between them, both on the plot and in the readout under the strip. A third click starts a new pair; a right click clears. The two cursors may sit on different traces, which is how you read a co/cross ratio or the difference between two cuts at the same angle. Cursors are ignored while the toolbar's zoom or pan tool is active, and pinned cursors survive replots and processing changes.
 
 ### Specification Masks
 

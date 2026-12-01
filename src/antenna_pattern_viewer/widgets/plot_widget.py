@@ -26,6 +26,7 @@ from ..plot_layouts import (plot_amplitude_phase, plot_frequency_sweep, plot_pol
                             plot_small_multiples)
 from ..spec_mask import SpecMask, draw_masks, mask_report
 from ..plot_cursors import CursorTracker
+from ..plot_views import VIEWS, get_view
 from PyQt6.QtCore import QSettings
 
 import logging
@@ -36,16 +37,16 @@ logger = logging.getLogger(__name__)
 class PlotWidget(QWidget):
     """Widget containing matplotlib canvas and plot formatting controls."""
 
-    STYLE_FORMATS = ('1d_cut', '2d_polar', 'polar_cut', 'amp_phase', 'small_multiples',
-                     'sweep', 'near_field')
-    STYLE_FORMAT_NAMES = {'1d_cut': '1D cut', '2d_polar': '2D polar', 'polar_cut': 'Polar cut',
-                          'amp_phase': 'Amplitude + phase', 'small_multiples': 'Small multiples',
-                          'sweep': 'Frequency sweep', 'near_field': 'Near field'}
-    POLAR_FORMATS = ('2d_polar', 'polar_cut')
-    MULTI_AXES_FORMATS = ('amp_phase', 'small_multiples')
-    MARKER_FORMATS = ('1d_cut', 'amp_phase', 'small_multiples')
-    CURSOR_FORMATS = ('1d_cut', 'amp_phase', 'small_multiples', 'sweep')
-    MASK_FORMATS = ('1d_cut', 'amp_phase', 'small_multiples')
+    # What each plot format supports comes from the view registry
+    # (plot_views), so a new view needs no edits here.
+    STYLE_FORMATS = tuple(VIEWS) + ('near_field',)
+    STYLE_FORMAT_NAMES = {**{key: view.style_name for key, view in VIEWS.items()},
+                          'near_field': 'Near field'}
+    POLAR_FORMATS = tuple(k for k, v in VIEWS.items() if v.polar)
+    MULTI_AXES_FORMATS = tuple(k for k, v in VIEWS.items() if v.multi_axes)
+    MARKER_FORMATS = tuple(k for k, v in VIEWS.items() if v.markers)
+    CURSOR_FORMATS = tuple(k for k, v in VIEWS.items() if v.cursors)
+    MASK_FORMATS = tuple(k for k, v in VIEWS.items() if v.masks)
     SETTINGS_ORG = 'AntennaPatternViewer'
     SETTINGS_APP = 'PlotStyle'
     
@@ -54,6 +55,7 @@ class PlotWidget(QWidget):
         self.current_pattern = None
         self.current_frequencies = None
         self.current_phi_angles = None
+        self.current_theta_angles = None
         self.current_value_type = 'gain'
         self.current_show_cross_pol = False
         self.current_plot_format = '1d_cut'
@@ -268,15 +270,17 @@ class PlotWidget(QWidget):
                     statistics_enabled=False, show_range=True,
                     statistic_type='mean', percentile_range=(25, 75),
                     preserve_limits=True, pattern_key=None, sweep_metric='peak_gain',
-                    pattern_name=None
+                    pattern_name=None, theta_angles=None
     ):
         """
         Update the plot with new data and parameters.
         
         Args:
             pattern: FarFieldSpherical object
-            frequencies: Frequency or list of frequencies to plot
+            frequencies: Frequency or list of frequencies to plot (theta-axis views)
             phi_angles: Phi angle or list of phi angles to plot
+            theta_angles: Theta angle or list of theta angles: the directions
+                plotted by the frequency-axis views (plot_views), with phi
             value_type: Type of value to plot ('gain', 'phase', 'axial_ratio')
             show_cross_pol: Whether to show cross-polarization
             plot_format: Plot format ('1d_cut', '2d_polar', 'near_field')
@@ -297,6 +301,7 @@ class PlotWidget(QWidget):
         self.current_pattern = pattern
         self.current_frequencies = frequencies
         self.current_phi_angles = phi_angles
+        self.current_theta_angles = theta_angles
         self.current_value_type = value_type
         self.current_show_cross_pol = show_cross_pol
         self.current_unwrap_phase = unwrap_phase
@@ -353,11 +358,21 @@ class PlotWidget(QWidget):
             self.ax = self.figure.add_subplot(111, projection='polar')
         elif plot_format not in self.MULTI_AXES_FORMATS:
             self.ax = self.figure.add_subplot(111)
-        self._apply_color_cycle(plot_format, frequencies, phi_angles, show_cross_pol)
+        self._apply_color_cycle(plot_format, frequencies, phi_angles, show_cross_pol,
+                                theta_angles)
+        view = get_view(plot_format)
+        x_axis = view.x_axis
 
         try:
+            # Statistics against frequency: across the selected directions
+            if statistics_enabled and view.statistics and x_axis == 'frequency':
+                plot_pattern_statistics(
+                    pattern=pattern, x_axis='frequency', theta=theta_angles, phi=phi_angles,
+                    component=component, value_type=value_type, statistic=statistic_type,
+                    percentile_range=percentile_range, show_range=show_range, ax=self.ax)
+
             # Statistics plot (the single-axes formats it was written for)
-            if statistics_enabled and plot_format in ('1d_cut', '2d_polar'):
+            elif statistics_enabled and view.statistics:
                 # Determine statistic_over based on what's selected
                 if isinstance(phi_angles, list) and len(phi_angles) > 1:
                     statistic_over = 'phi'
@@ -390,7 +405,7 @@ class PlotWidget(QWidget):
                 )
             
             # 2D polar plot
-            elif plot_format == "2d_polar":
+            elif view.layout == "2d_polar":
                 vmin, vmax = self.get_colorbar_limits()
                 interpolation = 'bicubic' if self.smooth_check.isChecked() else 'none'
                 fig, cbar = plot_pattern_2d_polar(
@@ -408,43 +423,46 @@ class PlotWidget(QWidget):
                 # Store colorbar reference for formatting updates
                 self.current_colorbar = cbar
 
-            elif plot_format == 'polar_cut':
+            elif view.layout == 'polar_cut':
                 plot_polar_cut(pattern, frequencies, phi_angles, value_type=value_type,
                                component=component, show_cross_pol=show_cross_pol,
                                unwrap_phase=unwrap_phase, ax=self.ax,
                                normalize=self.normalize_check.isChecked(),
                                colors=self._cycle_colors)
 
-            elif plot_format == 'amp_phase':
+            elif view.layout == 'amp_phase':
                 ax_amp, ax_phase = plot_amplitude_phase(
                     pattern, frequencies, phi_angles, component=component,
                     show_cross_pol=show_cross_pol, unwrap_phase=unwrap_phase,
                     normalize=self.normalize_check.isChecked(), fig=self.figure,
-                    colors=self._cycle_colors)
+                    colors=self._cycle_colors, x_axis=x_axis, theta=theta_angles)
                 self.ax = ax_amp
                 self._data_axes = [ax_amp, ax_phase]
                 self._marker_axes = [ax_amp]
 
-            elif plot_format == 'small_multiples':
+            elif view.layout == 'small_multiples':
                 axes = plot_small_multiples(
                     pattern, frequencies, phi_angles, value_type=value_type,
                     component=component, show_cross_pol=show_cross_pol,
                     unwrap_phase=unwrap_phase, normalize=self.normalize_check.isChecked(),
-                    fig=self.figure, colors=self._cycle_colors)
+                    fig=self.figure, colors=self._cycle_colors, x_axis=x_axis,
+                    theta=theta_angles)
                 self.ax = axes[0]
                 self._data_axes = list(axes)
                 self._marker_axes = list(axes)
 
-            elif plot_format == 'sweep':
+            elif view.layout == 'sweep':
                 plot_frequency_sweep(pattern, phi_angles, metric=sweep_metric,
                                      component=component, ax=self.ax, colors=self._cycle_colors)
 
-            # 1D cut plot (default)
+            # 1D line against theta or frequency (default)
             else:
                 plot_pattern_cut(
                     pattern=pattern,
                     frequency=frequencies,
                     phi=phi_angles,
+                    theta=theta_angles,
+                    x_axis=x_axis,
                     show_cross_pol=show_cross_pol,
                     value_type=value_type,
                     component=component,
@@ -457,7 +475,7 @@ class PlotWidget(QWidget):
 
             if not self._data_axes:
                 self._data_axes = [self.ax]
-            if plot_format == '1d_cut':
+            if view.layout == 'cut' and view.markers:
                 self._marker_axes = [self.ax]
 
             # Restore saved axis limits to preserve scale across data changes.
@@ -496,7 +514,8 @@ class PlotWidget(QWidget):
 
     def update_comparison_plot(self, patterns, labels, frequencies, phi_angles,
                                value_type, show_cross_pol, unwrap_phase=True,
-                               preserve_limits=True):
+                               preserve_limits=True, plot_format='1d_cut',
+                               theta_angles=None, component='e_co'):
         """
         Plot multiple patterns on the same axes for comparison.
 
@@ -508,29 +527,43 @@ class PlotWidget(QWidget):
             value_type: Type of value to plot ('gain', 'phase', 'axial_ratio')
             show_cross_pol: Whether to show cross-polarization
             unwrap_phase: Whether to unwrap phase values
+            plot_format: a view that supports comparison ('1d_cut' against
+                theta, 'freq_cut' against frequency; see plot_views)
+            theta_angles: directions' theta for the frequency view
+            component: field component for the frequency view
         """
+        x_axis = get_view(plot_format).x_axis
+        old_plot_format = self.current_plot_format
+        format_changing = old_plot_format != plot_format
+
         # Store current parameters (use first pattern as reference)
         self.current_pattern = patterns[0] if patterns else None
         self.current_frequencies = frequencies
         self.current_phi_angles = phi_angles
+        self.current_theta_angles = theta_angles
         self.current_value_type = value_type
         self.current_show_cross_pol = show_cross_pol
         self.current_unwrap_phase = unwrap_phase
-        self.current_plot_format = '1d_cut'  # Comparison only supports 1D cuts
+        self.current_plot_format = plot_format
+        self.current_component = component
+        self.current_statistics_enabled = False
         self.current_colorbar = None
         # Remembered so that a replot from the strip or the style dialog
         # redraws the comparison rather than the active pattern alone.
         self._comparison_args = dict(patterns=list(patterns), labels=list(labels),
                                      frequencies=frequencies, phi_angles=phi_angles,
                                      value_type=value_type, show_cross_pol=show_cross_pol,
-                                     unwrap_phase=unwrap_phase)
+                                     unwrap_phase=unwrap_phase, plot_format=plot_format,
+                                     theta_angles=theta_angles, component=component)
 
-        # Update control labels for 1D plot
-        self.update_controls_for_plot_format(format_changing=False)
+        # Update control labels for the view
+        self.update_controls_for_plot_format(format_changing, old_plot_format)
 
-        # Save current matplotlib axis limits before clearing
-        limits = self._limits('1d_cut')
-        if preserve_limits and self.figure.axes:
+        # Save current matplotlib axis limits before clearing. Only limits
+        # taken from the same view are kept: theta degrees must never be
+        # pinned onto a frequency axis.
+        limits = self._limits(plot_format)
+        if preserve_limits and self.figure.axes and not format_changing:
             ax = self.figure.axes[0]
             if not hasattr(ax, 'set_theta_zero_location'):  # Not polar
                 limits['xlim'] = ax.get_xlim()
@@ -561,14 +594,18 @@ class PlotWidget(QWidget):
                 show_cross_pol=show_cross_pol,
                 value_type=value_type,
                 unwrap_phase=unwrap_phase,
-                ax=self.ax
+                ax=self.ax,
+                x_axis=x_axis,
+                theta_angles=theta_angles,
+                component=component,
             )
 
             # Restore saved axis limits
-            if limits['xlim']:
-                self.ax.set_xlim(limits['xlim'])
-            if limits['ylim']:
-                self.ax.set_ylim(limits['ylim'])
+            if preserve_limits:
+                if limits['xlim']:
+                    self.ax.set_xlim(limits['xlim'])
+                if limits['ylim']:
+                    self.ax.set_ylim(limits['ylim'])
 
             # Apply formatting
             self.update_plot_formatting()
@@ -598,8 +635,10 @@ class PlotWidget(QWidget):
     def update_controls_for_plot_format(self, format_changing=False, old_plot_format=None):
         """Show the strip controls that make sense for the current plot format."""
         fmt = self.current_plot_format
-        is_polar = fmt in self.POLAR_FORMATS
-        is_image = fmt == '2d_polar'
+        view = get_view(fmt)
+        is_polar = view.polar
+        is_image = view.layout == '2d_polar'
+        self.cursors.set_x_axis(view.x_axis)
 
         if format_changing and old_plot_format is not None:
             self.save_current_axis_limits(old_plot_format)
@@ -667,6 +706,7 @@ class PlotWidget(QWidget):
                 pattern=self.current_pattern,
                 frequencies=self.current_frequencies,
                 phi_angles=self.current_phi_angles,
+                theta_angles=getattr(self, 'current_theta_angles', None),
                 value_type=self.current_value_type,
                 show_cross_pol=self.current_show_cross_pol,
                 unwrap_phase=self.current_unwrap_phase,
@@ -1066,7 +1106,8 @@ class PlotWidget(QWidget):
     def _on_style_changed(self, style):
         self.set_style(style)
 
-    def _apply_color_cycle(self, plot_format, frequencies, phi_angles, show_cross_pol):
+    def _apply_color_cycle(self, plot_format, frequencies, phi_angles, show_cross_pol,
+                           theta_angles=None):
         """
         Choose the line colours before the plotting function draws.
 
@@ -1078,9 +1119,14 @@ class PlotWidget(QWidget):
         self._cycle_colors = None
         if style.color_cycle in (None, '', 'default'):
             return
-        n_freq = len(frequencies) if isinstance(frequencies, (list, tuple, np.ndarray)) else 1
-        n_phi = len(phi_angles) if isinstance(phi_angles, (list, tuple, np.ndarray)) else 1
-        colors = cycle_colors(style.color_cycle, max(n_freq, n_phi, 1))
+        def count(values):
+            return len(values) if isinstance(values, (list, tuple, np.ndarray)) else 1
+        if get_view(plot_format).x_axis == 'frequency':
+            # One colour per direction
+            wanted = count(theta_angles) * count(phi_angles)
+        else:
+            wanted = max(count(frequencies), count(phi_angles))
+        colors = cycle_colors(style.color_cycle, max(wanted, 1))
         if colors:
             self._cycle_colors = colors
             if self.ax is not None:

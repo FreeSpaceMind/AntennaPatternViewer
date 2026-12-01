@@ -54,10 +54,7 @@ def _component_values(pattern, component, value_type, frequency_indices, unwrap_
             right, left = polarization_tp2rl(pattern.phi_angles,
                                              pattern.data.e_theta.values[freq_idx],
                                              pattern.data.e_phi.values[freq_idx])
-        min_val = 1e-15
-        r_mag = np.maximum(np.abs(right), min_val)
-        l_mag = np.maximum(np.abs(left), min_val)
-        out[freq_idx] = 20 * np.log10((r_mag + l_mag) / np.maximum(np.abs(r_mag - l_mag), min_val))
+        out[freq_idx] = _axial_ratio_db(right, left)
         return out
 
     field = pattern.data[component].values[freq_idx]
@@ -81,6 +78,137 @@ def _line_colors(colors, count):
     return list(plt.cm.tab10(np.linspace(0, 1, count)))
 
 
+CROSS_COMPONENT = {'e_co': 'e_cx', 'e_cx': 'e_co', 'e_theta': 'e_phi', 'e_phi': 'e_theta'}
+
+VALUE_LABELS = {'gain': 'Gain (dBi)', 'phase': 'Phase (degrees)', 'axial_ratio': 'Axial Ratio (dB)'}
+VALUE_PREFIX = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'AR'}
+
+
+def _axial_ratio_db(right, left):
+    min_val = 1e-15
+    r_mag = np.maximum(np.abs(right), min_val)
+    l_mag = np.maximum(np.abs(left), min_val)
+    return 20 * np.log10((r_mag + l_mag) / np.maximum(np.abs(r_mag - l_mag), min_val))
+
+
+def resolve_directions(pattern, theta, phi) -> List[Tuple[int, int, float, float]]:
+    """
+    Grid directions nearest to every requested (theta, phi) pair.
+
+    Returns ``(theta_index, phi_index, theta, phi)`` tuples, phi-major in the
+    order requested, without duplicates. Theta is matched within each phi
+    cut's own grid, so patterns with per-cut theta sampling work too.
+    ``theta=None`` means boresight; ``phi=None`` means the first cut.
+    """
+    thetas = [0.0] if theta is None else [float(t) for t in np.atleast_1d(theta)]
+    phis = ([float(pattern.phi_angles[0])] if phi is None
+            else [float(p) for p in np.atleast_1d(phi)])
+    out, seen = [], set()
+    for p in phis:
+        phi_value, pj = find_nearest(pattern.phi_angles, p)
+        cut_theta = np.asarray(pattern.get_theta_for_phi(int(pj)), dtype=float)
+        for t in thetas:
+            theta_value, ti = find_nearest(cut_theta, t)
+            key = (int(ti), int(pj))
+            if key not in seen:
+                seen.add(key)
+                out.append((int(ti), int(pj), float(theta_value), float(phi_value)))
+    return out
+
+
+def frequency_response(pattern, theta=None, phi=None, component: str = 'e_co',
+                       value_type: str = 'gain', unwrap_phase: bool = True):
+    """
+    A pattern value against frequency in fixed directions.
+
+    Args:
+        pattern: FarFieldSpherical object
+        theta, phi: angle or list of angles in degrees; every theta is taken
+            in every phi cut, at the nearest grid point
+        component: 'e_co', 'e_cx', 'e_theta' or 'e_phi' (ignored for axial ratio)
+        value_type: 'gain' (dBi), 'phase' (degrees) or 'axial_ratio' (dB)
+        unwrap_phase: unwrap the phase along frequency
+
+    Returns:
+        (frequencies_hz, [(theta, phi, values), ...]) with one values array of
+        length n_frequency per direction, in resolve_directions() order.
+    """
+    from farfield_spherical.polarization import polarization_tp2rl
+
+    directions = resolve_directions(pattern, theta, phi)
+    series = []
+    for ti, pj, theta_value, phi_value in directions:
+        if value_type == 'axial_ratio':
+            if pattern.polarization in ('rhcp', 'lhcp'):
+                co = pattern.data.e_co.values[:, ti, pj]
+                cx = pattern.data.e_cx.values[:, ti, pj]
+                right, left = (co, cx) if pattern.polarization == 'rhcp' else (cx, co)
+            else:
+                right, left = polarization_tp2rl(float(pattern.phi_angles[pj]),
+                                                 pattern.data.e_theta.values[:, ti, pj],
+                                                 pattern.data.e_phi.values[:, ti, pj])
+            values = _axial_ratio_db(right, left)
+        else:
+            field = pattern.data[component].values[:, ti, pj]
+            if value_type == 'phase':
+                phase = np.angle(field)
+                if unwrap_phase:
+                    phase = np.unwrap(phase)
+                values = np.degrees(phase)
+            else:
+                with np.errstate(divide='ignore'):
+                    values = 20 * np.log10(np.abs(field))
+        series.append((theta_value, phi_value, np.asarray(values, dtype=float)))
+    return np.asarray(pattern.frequencies, dtype=float), series
+
+
+def direction_label(theta: float, phi: float) -> str:
+    return f"θ={theta:.1f}°, φ={phi:.1f}°"
+
+
+def _plot_frequency_cut(pattern, theta, phi, show_cross_pol, value_type, unwrap_phase,
+                        normalize, component, ax, title, colors, pattern_name):
+    """plot_pattern_cut against frequency: one trace per (theta, phi) direction."""
+    if value_type == 'axial_ratio':
+        show_cross_pol = False
+    main = component if component in CROSS_COMPONENT else 'e_co'
+    freqs, co = frequency_response(pattern, theta, phi, main, value_type, unwrap_phase)
+    cx = (frequency_response(pattern, theta, phi, CROSS_COMPONENT[main], value_type,
+                             unwrap_phase)[1] if show_cross_pol else None)
+
+    # Normalize: gain to the highest plotted co-pol value, phase to the first
+    # trace's lowest frequency (the frequency-axis analogue of boresight)
+    offset = 0.0
+    if normalize and co:
+        if value_type == 'gain':
+            stacked = np.concatenate([s[2] for s in co])
+            finite = stacked[np.isfinite(stacked)]
+            offset = float(finite.max()) if finite.size else 0.0
+        elif value_type == 'phase':
+            offset = float(co[0][2][0])
+
+    x = freqs / 1e6
+    palette = _line_colors(colors, len(co))
+    for k, (t, p, values) in enumerate(co):
+        label = direction_label(t, p)
+        ax.plot(x, values - offset, '-', color=palette[k], label=label, gid=pattern_name)
+        if cx is not None:
+            ax.plot(x, cx[k][2] - offset, ':', color=palette[k], label=f"{label} (cross)",
+                    gid=pattern_name)
+
+    ax.set_xlabel('Frequency (MHz)')
+    ax.set_ylabel(VALUE_LABELS.get(value_type, VALUE_LABELS['gain']))
+    if title is None:
+        where = direction_label(co[0][0], co[0][1]) if len(co) == 1 else "Multiple Directions"
+        title = f"Antenna {VALUE_PREFIX.get(value_type, 'Gain')} vs Frequency: {where}"
+    ax.set_title(title)
+    ax.grid(True)
+    if co:
+        ax.legend(loc='best')
+    finish_layout(ax.figure)
+    return ax.figure
+
+
 def plot_pattern_cut(
     pattern: FarFieldSpherical,
     frequency: Optional[float] = None,
@@ -88,16 +216,25 @@ def plot_pattern_cut(
     show_cross_pol: bool = True,
     value_type: Literal['gain', 'phase', 'axial_ratio'] = 'gain',
     unwrap_phase: bool = True,
-    normalize: bool = False, 
+    normalize: bool = False,
     component: str = 'e_co',
     ax: Optional[plt.Axes] = None,
     fig_size: Tuple[float, float] = (10, 6),
     title: Optional[str] = None,
     colors: Optional[List[Any]] = None,
-    pattern_name: Optional[str] = None
+    pattern_name: Optional[str] = None,
+    x_axis: Literal['theta', 'frequency'] = 'theta',
+    theta: Optional[Union[float, List[float]]] = None,
 ) -> plt.Figure:
     """
     Plot antenna pattern cuts with selectable value type.
+
+    ``x_axis`` chooses the independent variable. ``'theta'`` (the default)
+    draws one trace per selected frequency and phi cut against theta.
+    ``'frequency'`` draws one trace per selected direction (every ``theta``
+    in every ``phi`` cut) against frequency in MHz, using every frequency in
+    the pattern; ``frequency`` is then ignored and phase is unwrapped along
+    frequency.
 
     ``pattern_name`` is stored as each line's gid, so tools that configure
     per pattern (markers) can tell whose trace a line is.
@@ -127,7 +264,14 @@ def plot_pattern_cut(
         fig, ax = plt.subplots(figsize=fig_size)
     else:
         fig = ax.figure
-    
+
+    if x_axis == 'frequency':
+        return _plot_frequency_cut(pattern, theta, phi, show_cross_pol, value_type,
+                                   unwrap_phase, normalize, component, ax, title, colors,
+                                   pattern_name)
+    if x_axis != 'theta':
+        raise ValueError(f"x_axis must be 'theta' or 'frequency', not {x_axis!r}")
+
     # Handle frequency selection
     frequencies = pattern.frequencies
     if frequency is None:
@@ -382,11 +526,20 @@ def plot_multiple_patterns(
     normalize_phase: bool = True,
     title: str = None,
     ax = None,
-    fig_size: tuple = (10, 6)
+    fig_size: tuple = (10, 6),
+    x_axis: str = 'theta',
+    theta_angles: list = None,
+    component: str = 'e_co',
 ) -> tuple:
     """
     Plot multiple antenna patterns on the same axes with custom colors and labels.
-    
+
+    With ``x_axis='frequency'`` every pattern is drawn against its own
+    frequencies (the patterns need not share a frequency grid) in each
+    direction of ``theta_angles`` x ``phi_angles``, for ``component``; the
+    ``frequencies`` argument is not used. The theta-axis comparison draws
+    the co-polar component (and cross-polar) as it always has.
+
     Args:
         patterns: List of FarFieldSpherical objects
         labels: List of legend labels for each pattern (defaults to Pattern 1, Pattern 2, etc.)
@@ -448,7 +601,41 @@ def plot_multiple_patterns(
     # Clear any existing legend
     if ax.get_legend():
         ax.get_legend().remove()
-    
+
+    if x_axis == 'frequency':
+        cross = CROSS_COMPONENT.get(component, 'e_cx')
+        with_cross = show_cross_pol and value_type != 'axial_ratio'
+        for pattern, label, color, phi in zip(patterns, labels, colors, phi_angles):
+            freqs, co = frequency_response(pattern, theta_angles, phi, component, value_type,
+                                           unwrap_phase)
+            cx = (frequency_response(pattern, theta_angles, phi, cross, value_type,
+                                     unwrap_phase)[1] if with_cross else None)
+            x = freqs / 1e6
+            for k, (_t, _p, values) in enumerate(co):
+                line = ax.plot(x, values, '-', gid=label, color=color,
+                               label=label if k == 0 else "_nolegend_")[0]
+                if k == 0:
+                    legend_handles.append(line)
+                if cx is not None:
+                    cx_line = ax.plot(x, cx[k][2], '--', gid=label, color=color,
+                                      label=f"{label} (cross-pol)" if k == 0 else "_nolegend_")[0]
+                    if k == 0:
+                        legend_handles.append(cx_line)
+        ax.set_xlabel('Frequency (MHz)')
+        ax.set_ylabel(VALUE_LABELS.get(value_type, VALUE_LABELS['gain']))
+        if title:
+            ax.set_title(title)
+        else:
+            directions = resolve_directions(patterns[0], theta_angles, phi_angles[0]) if patterns else []
+            where = (direction_label(directions[0][2], directions[0][3]) if len(directions) == 1
+                     else "Multiple Directions")
+            ax.set_title(f"{VALUE_PREFIX.get(value_type, 'Gain')} vs Frequency: {where}")
+        ax.grid(True)
+        if legend_handles:
+            ax.legend(handles=legend_handles, loc='best')
+        finish_layout(fig)
+        return fig, ax
+
     # Process each pattern
     for i, (pattern, label, color, freq, phi) in enumerate(
             zip(patterns, labels, colors, frequencies, phi_angles)):
@@ -776,10 +963,17 @@ def plot_pattern_statistics(
     title: Optional[str] = None,
     show_individual: bool = False,
     alpha_individual: float = 0.2,
-    legend: bool = True
+    legend: bool = True,
+    x_axis: Literal['theta', 'frequency'] = 'theta',
+    theta: Optional[Union[float, List[float]]] = None,
 ) -> plt.Figure:
     """
     Plot statistical measures across phi angles or frequencies for a single pattern.
+
+    With ``x_axis='frequency'`` the statistic is taken, at every frequency,
+    across the selected directions (every ``theta`` in every ``phi`` cut),
+    for example the mean or minimum gain over a coverage region against
+    frequency. ``statistic_over`` and ``frequency`` are then not used.
     
     Args:
         pattern: FarFieldSpherical object
@@ -825,16 +1019,29 @@ def plot_pattern_statistics(
         fig = ax.figure
 
     # Auto-convert non-uniform theta patterns to uniform for statistics
-    if not pattern.has_uniform_theta:
+    if not pattern.has_uniform_theta and x_axis == 'theta':
         import warnings
         warnings.warn("Pattern has non-uniform theta. Auto-converting to uniform grid for statistics.")
         pattern = pattern.to_uniform_theta()
 
     # Get theta angles for the x-axis
-    theta = pattern.theta_angles
-    
+    x_values = pattern.theta_angles if x_axis == 'theta' else None
+    x_label = 'Theta (degrees)'
+
     # Initialize data based on statistic_over dimension
-    if statistic_over == 'phi':
+    if x_axis == 'frequency':
+        freqs, series = frequency_response(pattern, theta, phi, component, value_type,
+                                           unwrap_phase=True)
+        if not series:
+            raise ValueError("No directions selected for the statistics")
+        data = np.vstack([values for _t, _p, values in series])     # [direction, frequency]
+        x_values = freqs / 1e6
+        x_label = 'Frequency (MHz)'
+        dimension_label = f"directions ({len(series)})"
+        dimension_values = [direction_label(t, p) for t, p, _v in series]
+    elif x_axis != 'theta':
+        raise ValueError(f"x_axis must be 'theta' or 'frequency', not {x_axis!r}")
+    elif statistic_over == 'phi':
         # Get data across all phi angles
         if frequency is None:
             freq_idx = 0
@@ -908,7 +1115,7 @@ def plot_pattern_statistics(
     # Transpose data to have shape [dimension, theta]
     # When statistic_over='phi', dimension represents different phi angles
     # When statistic_over='frequency', dimension represents different frequencies
-    all_data = data.T if statistic_over == 'phi' else data
+    all_data = data.T if (statistic_over == 'phi' and x_axis == 'theta') else data
     
     # Calculate statistics across the dimension (phi or frequency).
     #
@@ -942,7 +1149,9 @@ def plot_pattern_statistics(
     # Plot individual cuts if requested
     if show_individual:
         for i in range(len(all_data)):
-            if statistic_over == 'phi':
+            if x_axis == 'frequency':
+                label = dimension_values[i]
+            elif statistic_over == 'phi':
                 label = f"φ={dimension_values[i]:.1f}°"
             else:
                 label = f"{dimension_values[i]:.2f} GHz"
@@ -951,7 +1160,7 @@ def plot_pattern_statistics(
             if len(all_data) > 10:
                 label = "_nolegend_"
                 
-            ax.plot(theta, all_data[i], 
+            ax.plot(x_values, all_data[i], 
                    alpha=alpha_individual, 
                    linewidth=0.8,
                    label=label)
@@ -962,42 +1171,42 @@ def plot_pattern_statistics(
     
     # Plot the requested statistic
     if statistic == 'mean':
-        ax.plot(theta, mean_data, color=stat_color, linewidth=2, 
+        ax.plot(x_values, mean_data, color=stat_color, linewidth=2, 
                label=f"Mean across {dimension_label}")
         stat_label = 'Mean'
         
     elif statistic == 'median':
-        ax.plot(theta, median_data, color=stat_color, linewidth=2, 
+        ax.plot(x_values, median_data, color=stat_color, linewidth=2, 
                label=f"Median across {dimension_label}")
         stat_label = 'Median'
         
     elif statistic == 'rms':
-        ax.plot(theta, rms_data, color=stat_color, linewidth=2, 
+        ax.plot(x_values, rms_data, color=stat_color, linewidth=2, 
                label=f"RMS across {dimension_label}")
         stat_label = 'RMS'
         
     elif statistic == 'percentile':
-        ax.plot(theta, median_data, color=stat_color, linewidth=2, 
+        ax.plot(x_values, median_data, color=stat_color, linewidth=2, 
                label=f"Median across {dimension_label}")
-        ax.fill_between(theta, lower_percentile, upper_percentile, alpha=range_alpha, 
+        ax.fill_between(x_values, lower_percentile, upper_percentile, alpha=range_alpha, 
                        color=stat_color, 
                        label=f"{percentile_range[0]}-{percentile_range[1]} Percentile")
         stat_label = f"Percentile Range {percentile_range[0]}-{percentile_range[1]}"
         
     elif statistic == 'std':
-        ax.plot(theta, mean_data, color=stat_color, linewidth=2, 
+        ax.plot(x_values, mean_data, color=stat_color, linewidth=2, 
                label=f"Mean across {dimension_label}")
-        ax.fill_between(theta, mean_data - std_data, mean_data + std_data, alpha=range_alpha, 
+        ax.fill_between(x_values, mean_data - std_data, mean_data + std_data, alpha=range_alpha, 
                        color=stat_color, label=f"±1 Std Dev")
         stat_label = 'Mean ±1 Std Dev'
     
     # Show min/max range if requested
     if show_range and statistic != 'percentile':  # Don't add min/max if already showing percentiles
-        ax.fill_between(theta, min_data, max_data, alpha=range_alpha/2, color='gray', 
+        ax.fill_between(x_values, min_data, max_data, alpha=range_alpha/2, color='gray', 
                        label="Min-Max Range")
     
     # Set plot labels and grid
-    ax.set_xlabel('Theta (degrees)')
+    ax.set_xlabel(x_label)
     
     if value_type == 'gain':
         y_label = f'{component.lower()} Gain (dBi)'
@@ -1010,14 +1219,19 @@ def plot_pattern_statistics(
     
     # Create title if not provided
     if title is None:
-        if statistic_over == 'phi':
+        if x_axis == 'frequency':
+            value_str = ""
+            over_str = f"{len(dimension_values)} directions"
+        elif statistic_over == 'phi':
             value_str = f"{selected_frequency/1e6:.1f} MHz"
             over_str = "φ angles"
         else:
             value_str = f"φ={selected_phi:.1f}°"
             over_str = "frequencies"
             
-        title = f"{stat_label} {value_type.capitalize()} across {over_str}: {value_str}"
+        title = f"{stat_label} {value_type.capitalize()} across {over_str}"
+        if x_axis == 'theta':
+            title += f": {value_str}"
     
     ax.set_title(title)
     ax.grid(True)

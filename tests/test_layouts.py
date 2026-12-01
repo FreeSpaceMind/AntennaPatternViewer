@@ -208,8 +208,8 @@ class TestViewPanelFormats:
         panel = ViewPanel(model)
         model.set_pattern(pattern)
         panel.on_pattern_loaded(pattern)
-        assert set(panel.PLOT_FORMATS.values()) == {'1d_cut', '2d_polar', 'polar_cut', 'amp_phase',
-                                                    'small_multiples', 'sweep'}
+        keys = {panel.plot_format_combo.itemData(i) for i in range(panel.plot_format_combo.count())}
+        assert keys == {'1d_cut', '2d_polar', 'polar_cut', 'amp_phase', 'small_multiples'}
         assert not panel.sweep_row.isVisibleTo(panel)
         panel.set_plot_format('sweep')
         assert panel.get_plot_format() == 'sweep'

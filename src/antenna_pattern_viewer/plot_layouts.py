@@ -10,6 +10,10 @@ Plot layouts beyond the single 1D cut and the 2D polar image:
   first sidelobe, squint, boresight XPD) against frequency, one trace per
   phi cut.
 
+Amplitude + phase and small multiples take ``x_axis``: against theta they
+show cuts; against frequency they show the response in the selected
+(theta, phi) directions, small multiples then giving one panel per phi.
+
 They reuse plot_pattern_cut and the pattern markers analysis so a cut looks
 the same wherever it appears.
 """
@@ -151,9 +155,11 @@ def plot_polar_cut(pattern: FarFieldSpherical, frequencies, phi, value_type='gai
 # ------------------------------------------------------- amplitude + phase
 
 def plot_amplitude_phase(pattern, frequencies, phi, component='e_co', show_cross_pol=False,
-                         unwrap_phase=True, normalize=False, fig=None, colors=None):
+                         unwrap_phase=True, normalize=False, fig=None, colors=None,
+                         x_axis='theta', theta=None):
     """
-    Gain over phase for the same cuts, sharing the theta axis.
+    Gain over phase for the same traces, sharing the x axis (theta, or
+    frequency in the directions ``theta`` x ``phi``).
 
     Returns (amplitude_axes, phase_axes).
     """
@@ -163,10 +169,12 @@ def plot_amplitude_phase(pattern, frequencies, phi, component='e_co', show_cross
     ax_amp, ax_phase = fig.subplots(2, 1, sharex=True, gridspec_kw={'height_ratios': [2, 1]})
     plot_pattern_cut(pattern, frequency=frequencies, phi=phi, show_cross_pol=show_cross_pol,
                      value_type='gain', component=component, ax=ax_amp,
-                     unwrap_phase=unwrap_phase, normalize=normalize, colors=colors)
+                     unwrap_phase=unwrap_phase, normalize=normalize, colors=colors,
+                     x_axis=x_axis, theta=theta)
     plot_pattern_cut(pattern, frequency=frequencies, phi=phi, show_cross_pol=show_cross_pol,
                      value_type='phase', component=component, ax=ax_phase,
-                     unwrap_phase=unwrap_phase, normalize=False, colors=colors)
+                     unwrap_phase=unwrap_phase, normalize=False, colors=colors,
+                     x_axis=x_axis, theta=theta)
     ax_amp.set_xlabel('')
     ax_phase.set_title('')
     legend = ax_phase.get_legend()
@@ -180,16 +188,24 @@ def plot_amplitude_phase(pattern, frequencies, phi, component='e_co', show_cross
 
 def plot_small_multiples(pattern, frequencies, phi, value_type='gain', component='e_co',
                          show_cross_pol=False, unwrap_phase=True, normalize=False,
-                         fig=None, colors=None, ncols: Optional[int] = None):
+                         fig=None, colors=None, ncols: Optional[int] = None,
+                         x_axis='theta', theta=None):
     """
-    One panel per selected frequency, every panel showing the selected phi
-    cuts, with shared x and y axes. Returns the list of axes in order.
+    Shared-axis panels, returned as the list of axes in order.
+
+    Against theta: one panel per selected frequency, each showing the
+    selected phi cuts. Against frequency: one panel per selected phi cut,
+    each showing the response at the selected theta angles.
     """
     if fig is None:
         fig = Figure(figsize=(12, 8))
     fig.clear()
-    freq_idx = _freq_indices(pattern, frequencies)
-    n = max(len(freq_idx), 1)
+    if x_axis == 'frequency':
+        panels = [float(pattern.phi_angles[j]) for j in _phi_indices(
+            pattern, [0.0] if phi is None else phi)]
+    else:
+        panels = [float(pattern.frequencies[i]) for i in _freq_indices(pattern, frequencies)]
+    n = max(len(panels), 1)
     ncols = ncols or int(math.ceil(math.sqrt(n)))
     nrows = int(math.ceil(n / ncols))
     axes = fig.subplots(nrows, ncols, sharex=True, sharey=True, squeeze=False)
@@ -198,11 +214,17 @@ def plot_small_multiples(pattern, frequencies, phi, value_type='gain', component
         if k >= n:
             ax.set_visible(False)
             continue
-        frequency = float(pattern.frequencies[freq_idx[k]])
-        plot_pattern_cut(pattern, frequency=frequency, phi=phi, show_cross_pol=show_cross_pol,
-                         value_type=value_type, component=component, ax=ax,
-                         unwrap_phase=unwrap_phase, normalize=normalize, colors=colors,
-                         title=f"{frequency / 1e6:.1f} MHz")
+        if x_axis == 'frequency':
+            plot_pattern_cut(pattern, phi=panels[k], theta=theta, x_axis='frequency',
+                             show_cross_pol=show_cross_pol, value_type=value_type,
+                             component=component, ax=ax, unwrap_phase=unwrap_phase,
+                             normalize=normalize, colors=colors, title=f"φ={panels[k]:.1f}°")
+        else:
+            frequency = panels[k]
+            plot_pattern_cut(pattern, frequency=frequency, phi=phi, show_cross_pol=show_cross_pol,
+                             value_type=value_type, component=component, ax=ax,
+                             unwrap_phase=unwrap_phase, normalize=normalize, colors=colors,
+                             title=f"{frequency / 1e6:.1f} MHz")
         ax.title.set_fontsize(10)
         if k != 0 and ax.get_legend() is not None:
             ax.get_legend().remove()

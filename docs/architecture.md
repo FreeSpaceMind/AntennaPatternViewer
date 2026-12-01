@@ -44,7 +44,9 @@ src/antenna_pattern_viewer/
 |-- antenna_pattern_widget.py    # QMainWindow - top-level embeddable widget with dock layout
 |-- data_model.py                # PatternDataModel - central data model (the "M" in MVC)
 |-- pattern_instance.py          # PatternInstance dataclass - loaded pattern with settings
-|-- plotting.py                  # Standalone plotting functions (plot_pattern_cut, etc.)
+|-- plotting.py                  # Standalone plotting functions (plot_pattern_cut, frequency_response, etc.)
+|-- plot_layouts.py              # Polar cut, amplitude + phase, small multiples, cut-metric sweep
+|-- plot_views.py                # Registry of 2D plot views: key, x axis, layout, supported tools
 |
 |-- widgets/
 |   |-- __init__.py
@@ -250,8 +252,8 @@ type, etc.) without modifying the underlying pattern data:
 _view_params = {
     'selected_frequencies': [],    # List of frequency values (Hz)
     'selected_phi': [],            # List of phi angle values (degrees)
-    'selected_theta': [],          # List of theta angle values (degrees)
-    'plot_type': '1d_cut',         # '1d_cut' or '2d_polar'
+    'selected_theta': [],          # Theta of the directions plotted against frequency (degrees)
+    'plot_type': '1d_cut',         # A view key from plot_views.VIEWS (see Plot Views below)
     'component': 'e_co',           # 'e_co', 'e_cx', 'e_theta', 'e_phi'
     'value_type': 'gain',          # 'gain', 'phase', 'axial_ratio'
     'normalize': False,            # Normalize peak to 0 dB
@@ -905,7 +907,47 @@ def on_apply_taper(self, window_type):
 
 ---
 
+## Plot Views and the X Axis
+
+**File:** `src/antenna_pattern_viewer/plot_views.py`
+
+Every format the 2D plot tab can draw is a `PlotView` in `VIEWS`. A view has a
+unique `key`, a `layout` (`cut`, `2d_polar`, `polar_cut`, `amp_phase`,
+`small_multiples`, `sweep`), the `x_axis` it is drawn against (`theta` or
+`frequency`) and flags saying which plot-strip tools apply (`markers`,
+`cursors`, `masks`, `statistics`, `comparison`, `polar`, `multi_axes`).
+
+| x axis | Traces | Selections used |
+|---|---|---|
+| `theta` | selected frequencies x phi cuts, against theta | `selected_frequencies`, `selected_phi` |
+| `frequency` | selected directions (each theta in each phi cut), against frequency in MHz | `selected_theta`, `selected_phi` |
+
+The view key is what `plot_type` holds and what styles, remembered axis
+limits and sessions are keyed by, so the two axes never share x limits or
+titles. The theta views keep the keys the viewer has always used
+(`1d_cut`, `amp_phase`, ...); the frequency views are `freq_cut`,
+`freq_amp_phase`, `freq_small_multiples` and `sweep`.
+
+The same plotting functions serve both axes: `plot_pattern_cut`,
+`plot_multiple_patterns`, `plot_pattern_statistics`, `plot_amplitude_phase`
+and `plot_small_multiples` take `x_axis` and `theta`. Against frequency they
+read their data through `plotting.frequency_response()`, which resolves each
+(theta, phi) to the nearest grid point (theta within each phi cut, so
+per-cut theta grids work) and unwraps phase along frequency.
+
+`PlotWidget` dispatches on `view.layout` and `view.x_axis`, shows the strip
+controls from the flags, and tells the cursor tracker which axis it is on.
+`Plot2DWidget` routes to the comparison plot when `view.comparison` is set.
+`ViewPanel` fills its Format combo from `views_for_axis()` and shows the
+Frequency or Theta list for the current axis.
+
+---
+
 ## How To: Add a New Plot Type
+
+For a new layout in the 2D plot tab, add a `PlotView` to `plot_views.VIEWS`
+(the View panel, styles and strip controls pick it up) and a branch on
+`view.layout` in `PlotWidget.update_plot`. For a separate widget:
 
 Plot widgets connect to data model signals and read `_view_params` to determine what to
 draw. To add a new plot type:

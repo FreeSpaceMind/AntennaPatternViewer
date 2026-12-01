@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFileDialog, QMessageBox
 from PyQt6.QtCore import pyqtSignal
 
 from antenna_pattern_viewer.widgets.plot_widget import PlotWidget
+from antenna_pattern_viewer.plot_views import get_view
 
 import logging
 
@@ -107,6 +108,8 @@ class Plot2DWidget(QWidget):
             frequencies = [pattern.frequencies[0]] if len(pattern.frequencies) > 0 else []
         if not phi_angles:
             phi_angles = [0]  # Default phi cut
+        # Directions for the frequency-axis views; boresight by default
+        theta_angles = list(params.get('selected_theta') or []) or [0.0]
 
         plot_type = params.get('plot_type', '1d_cut')
         component = params.get('component', 'e_co')
@@ -122,12 +125,14 @@ class Plot2DWidget(QWidget):
         comparison_instances = self.data_model.get_comparison_instances()
         enable_comparison = params.get('enable_comparison', True)
 
+        view = get_view(plot_type)
         if (comparison_instances and enable_comparison and
-            plot_type == '1d_cut' and not statistics_enabled):
+                view.comparison and not statistics_enabled):
             # Use multi-pattern comparison plotting
             self._plot_comparison(
                 pattern, comparison_instances, frequencies, phi_angles,
-                value_type, show_cross_pol, unwrap_phase
+                value_type, show_cross_pol, unwrap_phase,
+                plot_format=view.key, theta_angles=theta_angles, component=component
             )
         else:
             # Single pattern plotting (existing behavior)
@@ -136,6 +141,7 @@ class Plot2DWidget(QWidget):
                     pattern=pattern,
                     frequencies=frequencies,
                     phi_angles=phi_angles,
+                    theta_angles=theta_angles,
                     value_type=value_type,
                     show_cross_pol=show_cross_pol,
                     unwrap_phase=unwrap_phase,
@@ -154,7 +160,8 @@ class Plot2DWidget(QWidget):
                 logger.exception("Failed to update plot: %s", e)
 
     def _plot_comparison(self, active_pattern, comparison_instances, frequencies,
-                         phi_angles, value_type, show_cross_pol, unwrap_phase):
+                         phi_angles, value_type, show_cross_pol, unwrap_phase,
+                         plot_format='1d_cut', theta_angles=None, component='e_co'):
         """Plot active pattern and comparison patterns together."""
         # Build pattern list: active first, then comparison
         patterns = [active_pattern]
@@ -175,7 +182,10 @@ class Plot2DWidget(QWidget):
                 phi_angles=phi_angles,
                 value_type=value_type,
                 show_cross_pol=show_cross_pol,
-                unwrap_phase=unwrap_phase
+                unwrap_phase=unwrap_phase,
+                plot_format=plot_format,
+                theta_angles=theta_angles,
+                component=component,
             )
             self.plot_updated.emit()
         except Exception as e:

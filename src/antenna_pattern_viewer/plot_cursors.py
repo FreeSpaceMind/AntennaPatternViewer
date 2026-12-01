@@ -1,6 +1,9 @@
 """
 Data-tip hover and delta cursors for 1D axes.
 
+The x value is read as theta (degrees) or frequency (MHz), whichever the
+plot on screen is drawn against; see ``set_x_axis``.
+
 Hovering shows the nearest sample of the nearest trace. A left click pins
 cursor A, a second click pins cursor B and shows the difference between
 them; a third click starts again. A right click clears both. The hover
@@ -20,8 +23,11 @@ from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
-# (theta, value, label, axes index)
+# (x, value, label, axes index)
 Pin = Tuple[float, float, str, int]
+
+# How the x value is named and formatted for each plot x axis (plot_views)
+X_FORMATS = {'theta': ('θ', '°'), 'frequency': ('f', ' MHz')}
 
 
 class CursorTracker:
@@ -37,6 +43,17 @@ class CursorTracker:
         self._pinned: List[Pin] = []
         self._pinned_artists: List = []
         self.on_readout: Optional[Callable[[str], None]] = None
+        self.x_symbol, self.x_unit = X_FORMATS['theta']
+
+    def set_x_axis(self, x_axis: str):
+        """Name the x value for the plot on screen ('theta' or 'frequency')."""
+        symbol_unit = X_FORMATS.get(x_axis, X_FORMATS['theta'])
+        if symbol_unit != (self.x_symbol, self.x_unit):
+            self.x_symbol, self.x_unit = symbol_unit
+            self.clear()            # pinned values belong to the other axis
+
+    def _x(self, x: float) -> str:
+        return f"{self.x_symbol} = {x:.2f}{self.x_unit}"
 
     # ------------------------------------------------------------ control
     def enable(self):
@@ -136,7 +153,7 @@ class CursorTracker:
         marker, tip = self._hover
         marker.set_offsets([[theta, value]])
         tip.xy = (theta, value)
-        tip.set_text(f"{label}\nθ = {theta:.2f}°\n{value:.2f}")
+        tip.set_text(f"{label}\n{self._x(theta)}\n{value:.2f}")
         self._blit(ax)
 
     def _on_click(self, event):
@@ -207,7 +224,7 @@ class CursorTracker:
             self._pinned_artists.append(
                 ax.scatter([theta], [value], s=45, color=color, zorder=7, edgecolor='white'))
             self._pinned_artists.append(
-                ax.annotate(f"{name}: θ={theta:.2f}°, {value:.2f}", (theta, value),
+                ax.annotate(f"{name}: {self._x(theta)}, {value:.2f}", (theta, value),
                             xytext=(6, -14 if index else 8), textcoords='offset points',
                             fontsize=self.fontsize, color=color, zorder=8,
                             bbox=dict(boxstyle='round,pad=0.2', fc='white', ec=color, alpha=0.9)))
@@ -224,12 +241,12 @@ class CursorTracker:
     def delta_text(self) -> str:
         if len(self._pinned) == 1:
             t, v, label, _i = self._pinned[0]
-            return f"A: θ = {t:.2f}°, {v:.2f}  ({label})"
+            return f"A: {self._x(t)}, {v:.2f}  ({label})"
         if len(self._pinned) == 2:
             (ta, va, la, _ia), (tb, vb, lb, _ib) = self._pinned
             traces = f"  ({la})" if la == lb else f"  (A: {la}, B: {lb})"
-            return (f"A: θ = {ta:.2f}°, {va:.2f}   B: θ = {tb:.2f}°, {vb:.2f}   "
-                    f"Δθ = {tb - ta:.2f}°   Δ = {vb - va:.2f}{traces}")
+            return (f"A: {self._x(ta)}, {va:.2f}   B: {self._x(tb)}, {vb:.2f}   "
+                    f"Δ{self.x_symbol} = {tb - ta:.2f}{self.x_unit}   Δ = {vb - va:.2f}{traces}")
         return ""
 
     def _report(self, text: str):

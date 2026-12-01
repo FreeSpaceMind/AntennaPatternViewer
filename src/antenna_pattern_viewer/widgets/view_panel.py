@@ -2,6 +2,11 @@
 View panel - Controls for visualizing pattern data.
 
 Standalone panel for the icon sidebar navigation (no collapsible groups).
+
+The X-axis selector picks what the 2D plot is drawn against (see
+plot_views). Against theta the traces are the selected frequencies x phi
+cuts; against frequency they are the selected theta x phi directions, so
+the panel shows the Frequency list or the Theta list accordingly.
 """
 import numpy as np
 from PyQt6.QtWidgets import (
@@ -11,6 +16,14 @@ from PyQt6.QtWidgets import (
     QScrollArea, QSizePolicy
 )
 from PyQt6.QtCore import pyqtSignal, Qt
+
+from ..plot_views import (DEFAULT_VIEW, X_AXES, get_view, view_for, views_for_axis)
+
+STATISTICS_HINTS = {
+    'theta': "Across the selected φ cuts at the first selected frequency "
+             "(across frequencies when a single cut is selected).",
+    'frequency': "Across the selected θ × φ directions, at each frequency.",
+}
 
 
 class ViewPanel(QWidget):
@@ -23,6 +36,9 @@ class ViewPanel(QWidget):
         super().__init__(parent)
         self.data_model = data_model
         self.current_pattern = None
+        self._theta_values = np.array([])
+        # The format last used on each axis, restored when switching back
+        self._last_format = dict(DEFAULT_VIEW)
         self.setup_ui()
         self.connect_signals()
 
@@ -40,6 +56,7 @@ class ViewPanel(QWidget):
 
         # === FREQUENCY SELECTION ===
         freq_group = QGroupBox("Frequency Selection")
+        self.freq_group = freq_group
         freq_layout = QVBoxLayout(freq_group)
 
         self.frequency_list = QListWidget()
@@ -58,6 +75,29 @@ class ViewPanel(QWidget):
         freq_layout.addLayout(freq_buttons)
 
         layout.addWidget(freq_group)
+
+        # === THETA ANGLE SELECTION (directions for the frequency axis) ===
+        self.theta_group = QGroupBox("Theta Angle Selection")
+        theta_layout = QVBoxLayout(self.theta_group)
+
+        self.theta_list = QListWidget()
+        self.theta_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.theta_list.setMaximumHeight(100)
+        self.theta_list.setToolTip("Each selected θ is plotted in each selected φ cut")
+        self.theta_list.itemSelectionChanged.connect(self.parameters_changed.emit)
+        theta_layout.addWidget(self.theta_list)
+
+        theta_buttons = QHBoxLayout()
+        self.theta_boresight = QPushButton("Boresight")
+        self.theta_boresight.setToolTip("Select θ = 0 only")
+        self.theta_boresight.clicked.connect(self.select_boresight_theta)
+        self.theta_clear_all = QPushButton("Clear All")
+        self.theta_clear_all.clicked.connect(self.clear_all_theta)
+        theta_buttons.addWidget(self.theta_boresight)
+        theta_buttons.addWidget(self.theta_clear_all)
+        theta_layout.addLayout(theta_buttons)
+
+        layout.addWidget(self.theta_group)
 
         # === PHI ANGLE SELECTION ===
         phi_group = QGroupBox("Phi Angle Selection")
@@ -84,12 +124,25 @@ class ViewPanel(QWidget):
         plot_group = QGroupBox("Plot Settings")
         plot_layout = QVBoxLayout(plot_group)
 
+        # What the plot is drawn against, and the formats offered for it
+        row0 = QHBoxLayout()
+        row0.addWidget(QLabel("X-axis:"))
+        self.x_axis_combo = QComboBox()
+        for key, name in X_AXES.items():
+            self.x_axis_combo.addItem(name, key)
+        self.x_axis_combo.setToolTip("Theta: pattern cuts at the selected frequencies.\n"
+                                     "Frequency: the response in the selected θ, φ directions.")
+        self.x_axis_combo.currentIndexChanged.connect(self.on_x_axis_changed)
+        row0.addWidget(self.x_axis_combo)
+        row0.addStretch()
+        plot_layout.addLayout(row0)
+
         # Plot format and value type in a row
         row1 = QHBoxLayout()
         row1.addWidget(QLabel("Format:"))
         self.plot_format_combo = QComboBox()
-        self.plot_format_combo.addItems(list(self.PLOT_FORMATS))
-        self.plot_format_combo.currentTextChanged.connect(self.on_plot_format_changed)
+        self._populate_formats('theta')
+        self.plot_format_combo.currentIndexChanged.connect(self.on_plot_format_changed)
         row1.addWidget(self.plot_format_combo)
         row1.addWidget(QLabel("Value:"))
         self.value_type_combo = QComboBox()
@@ -141,6 +194,7 @@ class ViewPanel(QWidget):
 
         # === STATISTICS ===
         stats_group = QGroupBox("Statistics")
+        self.stats_group = stats_group
         stats_layout = QVBoxLayout(stats_group)
 
         # Enable and show range checkboxes
@@ -190,6 +244,11 @@ class ViewPanel(QWidget):
         self.percentile_widget.setVisible(False)
         stats_layout.addWidget(self.percentile_widget)
 
+        self.statistics_hint = QLabel(STATISTICS_HINTS['theta'])
+        self.statistics_hint.setWordWrap(True)
+        self.statistics_hint.setStyleSheet("color: gray; font-style: italic;")
+        stats_layout.addWidget(self.statistics_hint)
+
         layout.addWidget(stats_group)
 
         # === PATTERN COMPARISON ===
@@ -231,6 +290,30 @@ class ViewPanel(QWidget):
         # Size policy
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
 
+        self._update_visibility()
+
+    def _populate_formats(self, x_axis, select=None):
+        """Fill the Format combo with the views drawn against ``x_axis``."""
+        self.plot_format_combo.blockSignals(True)
+        try:
+            self.plot_format_combo.clear()
+            for view in views_for_axis(x_axis):
+                self.plot_format_combo.addItem(view.name, view.key)
+            index = self.plot_format_combo.findData(select or self._last_format[x_axis])
+            self.plot_format_combo.setCurrentIndex(max(index, 0))
+        finally:
+            self.plot_format_combo.blockSignals(False)
+
+    def _update_visibility(self):
+        """Show the selections and options that the current view uses."""
+        view = get_view(self.get_plot_format())
+        against_frequency = view.x_axis == 'frequency'
+        self.freq_group.setVisible(not against_frequency)
+        self.theta_group.setVisible(against_frequency)
+        self.sweep_row.setVisible(view.layout == 'sweep')
+        self.stats_group.setEnabled(view.statistics)
+        self.statistics_hint.setText(STATISTICS_HINTS[view.x_axis])
+
     def connect_signals(self):
         """Connect to data model signals."""
         self.data_model.pattern_loaded.connect(self.on_pattern_loaded)
@@ -251,6 +334,7 @@ class ViewPanel(QWidget):
             return
         previous_freqs = self.get_selected_frequencies()
         previous_phi = self.get_selected_phi_angles()
+        previous_theta = self.get_selected_theta_angles()
 
         # Repopulate without announcing it: on_pattern_loaded resets the lists
         # to their first row, and anything listening would replot that single
@@ -265,6 +349,7 @@ class ViewPanel(QWidget):
             phi_angles = None
         if phi_angles is not None:
             self._reselect_nearest(self.phi_list, phi_angles, previous_phi)
+        self._reselect_nearest(self.theta_list, self._theta_values, previous_theta)
 
         self.parameters_changed.emit()
 
@@ -299,11 +384,14 @@ class ViewPanel(QWidget):
             self.current_pattern = None
             self.frequency_list.clear()
             self.phi_list.clear()
+            self.theta_list.clear()
+            self._theta_values = np.array([])
             return
 
         # Block signals during update to prevent index mismatch errors
         self.frequency_list.blockSignals(True)
         self.phi_list.blockSignals(True)
+        self.theta_list.blockSignals(True)
 
         self.current_pattern = pattern
 
@@ -319,9 +407,18 @@ class ViewPanel(QWidget):
             self.phi_list.addItem(f"{phi:.1f}")
         self.phi_list.setCurrentRow(0)
 
+        # Update theta list (the first cut's grid when cuts differ), with
+        # boresight selected: the usual first look against frequency
+        self._theta_values = self._pattern_theta(pattern)
+        self.theta_list.clear()
+        for theta in self._theta_values:
+            self.theta_list.addItem(f"{theta:.1f}")
+        self._select_boresight_row()
+
         # Re-enable signals and emit change
         self.frequency_list.blockSignals(False)
         self.phi_list.blockSignals(False)
+        self.theta_list.blockSignals(False)
         if _announce:
             self.parameters_changed.emit()
 
@@ -330,6 +427,7 @@ class ViewPanel(QWidget):
         params = {
             'selected_frequencies': self.get_selected_frequencies(),
             'selected_phi': self.get_selected_phi_angles(),
+            'selected_theta': self.get_selected_theta_angles(),
             'plot_type': self.get_plot_format(),
             'component': self.get_component(),
             'value_type': self.get_value_type(),
@@ -374,6 +472,34 @@ class ViewPanel(QWidget):
         """Clear frequency selection."""
         self.frequency_list.clearSelection()
 
+    @staticmethod
+    def _pattern_theta(pattern):
+        try:
+            if pattern.has_uniform_theta:
+                return np.asarray(pattern.theta_angles, dtype=float)
+            return np.asarray(pattern.get_theta_for_phi(0), dtype=float)
+        except Exception:
+            return np.array([])
+
+    def _select_boresight_row(self):
+        if self.theta_list.count() == 0 or self._theta_values.size == 0:
+            return
+        self.theta_list.clearSelection()
+        self.theta_list.setCurrentRow(int(np.argmin(np.abs(self._theta_values))))
+
+    def select_boresight_theta(self):
+        """Select only the theta nearest boresight."""
+        self.theta_list.blockSignals(True)
+        try:
+            self._select_boresight_row()
+        finally:
+            self.theta_list.blockSignals(False)
+        self.parameters_changed.emit()
+
+    def clear_all_theta(self):
+        """Clear theta selection (boresight is then used)."""
+        self.theta_list.clearSelection()
+
     def select_all_phi(self):
         """Select all phi angles."""
         self.phi_list.selectAll()
@@ -404,9 +530,22 @@ class ViewPanel(QWidget):
             QMessageBox.warning(self, "Combine Patterns", str(e))
             return None
 
+    def on_x_axis_changed(self):
+        """
+        Switch what the plot is drawn against, keeping the layout (amplitude
+        + phase stays amplitude + phase) where the new axis offers it.
+        """
+        x_axis = self.get_x_axis()
+        current = get_view(self.plot_format_combo.currentData())
+        same_layout = view_for(x_axis, current.layout)
+        self._populate_formats(x_axis, same_layout.key if same_layout else None)
+        self.on_plot_format_changed()
+
     def on_plot_format_changed(self):
         """Handle plot format change."""
-        self.sweep_row.setVisible(self.get_plot_format() == 'sweep')
+        key = self.get_plot_format()
+        self._last_format[get_view(key).x_axis] = key
+        self._update_visibility()
         self.parameters_changed.emit()
 
     def on_statistic_changed(self, statistic):
@@ -424,6 +563,15 @@ class ViewPanel(QWidget):
         indices = [self.frequency_list.row(item) for item in selected_items]
         return [self.current_pattern.frequencies[i] for i in indices]
 
+    def get_selected_theta_angles(self):
+        """Theta of the directions plotted against frequency (boresight if none)."""
+        if self.current_pattern is None or self._theta_values.size == 0:
+            return []
+        rows = sorted(self.theta_list.row(item) for item in self.theta_list.selectedItems())
+        if not rows:
+            return [float(self._theta_values[int(np.argmin(np.abs(self._theta_values)))])]
+        return [float(self._theta_values[i]) for i in rows]
+
     def get_selected_phi_angles(self):
         """Get list of selected phi angles."""
         if self.current_pattern is None:
@@ -434,25 +582,26 @@ class ViewPanel(QWidget):
         indices = [self.phi_list.row(item) for item in selected_items]
         return [self.current_pattern.phi_angles[i] for i in indices]
 
-    # Display name -> plot format key handed to the plot widget
-    PLOT_FORMATS = {
-        "1D Cut": "1d_cut",
-        "2D Polar": "2d_polar",
-        "Polar Cut": "polar_cut",
-        "Amplitude + Phase": "amp_phase",
-        "Small Multiples": "small_multiples",
-        "Frequency Sweep": "sweep",
-    }
+    def get_x_axis(self):
+        """'theta' or 'frequency'."""
+        return self.x_axis_combo.currentData() or 'theta'
 
     def get_plot_format(self):
-        """Get selected plot format."""
-        return self.PLOT_FORMATS.get(self.plot_format_combo.currentText(), "1d_cut")
+        """The selected view's key (the plot_type view parameter; see plot_views)."""
+        return self.plot_format_combo.currentData() or DEFAULT_VIEW[self.get_x_axis()]
 
     def set_plot_format(self, key: str):
-        for name, value in self.PLOT_FORMATS.items():
-            if value == key:
-                self.plot_format_combo.setCurrentText(name)
-                return
+        """Select a view by key, switching the X-axis to the one it is drawn against."""
+        view = get_view(key)
+        if view.key != key:
+            return
+        self.x_axis_combo.blockSignals(True)
+        try:
+            self.x_axis_combo.setCurrentIndex(self.x_axis_combo.findData(view.x_axis))
+        finally:
+            self.x_axis_combo.blockSignals(False)
+        self._populate_formats(view.x_axis, key)
+        self.on_plot_format_changed()
 
     def get_sweep_metric(self):
         return self.sweep_metric_combo.currentData() or 'peak_gain'
@@ -465,10 +614,11 @@ class ViewPanel(QWidget):
         """
         if not params:
             return
-        widgets = [self.plot_format_combo, self.value_type_combo, self.component_combo,
-                   self.show_cross_pol, self.unwrap_phase, self.enable_statistics,
-                   self.show_range, self.statistic_combo, self.enable_comparison,
-                   self.sweep_metric_combo, self.frequency_list, self.phi_list]
+        widgets = [self, self.plot_format_combo, self.x_axis_combo, self.value_type_combo,
+                   self.component_combo, self.show_cross_pol, self.unwrap_phase,
+                   self.enable_statistics, self.show_range, self.statistic_combo,
+                   self.enable_comparison, self.sweep_metric_combo, self.frequency_list,
+                   self.phi_list, self.theta_list]
         for w in widgets:
             w.blockSignals(True)
         try:
@@ -506,10 +656,13 @@ class ViewPanel(QWidget):
                 if params.get('selected_phi'):
                     self._reselect_nearest(self.phi_list, self.current_pattern.phi_angles,
                                            params['selected_phi'])
+                if params.get('selected_theta'):
+                    self._reselect_nearest(self.theta_list, self._theta_values,
+                                           params['selected_theta'])
         finally:
             for w in widgets:
                 w.blockSignals(False)
-        self.sweep_row.setVisible(self.get_plot_format() == 'sweep')
+        self._update_visibility()
         self.parameters_changed.emit()
 
     def get_value_type(self):
