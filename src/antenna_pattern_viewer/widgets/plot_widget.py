@@ -19,8 +19,8 @@ from PyQt6.QtCore import pyqtSignal
 
 from ..plotting import plot_pattern_cut, plot_pattern_2d_polar, plot_multiple_patterns
 from ..plot_style import PlotStyle, apply_style, cycle_colors, series_labels
-from ..pattern_markers import (MarkerConfig, analyze_cut, custom_values, describe, draw_markers,
-                               levels_for)
+from ..pattern_markers import MarkerConfig, Trace, draw_reading, evaluate, readout_rows, readout_text
+from ..widgets.marker_readout import MarkerReadout
 from ..widgets.readout_panel import ReadoutPanel
 from ..plot_layouts import (plot_amplitude_phase, plot_frequency_sweep, plot_polar_cut,
                             plot_small_multiples)
@@ -135,16 +135,17 @@ class PlotWidget(QWidget):
         self.smooth_check.setVisible(False)  # Initially hidden, shown only for 2D plots
         format_layout.addWidget(self.smooth_check)
 
-        # Pattern markers (peak, HPBW, first sidelobe) and cursors, 1D cuts only
+        # The marker table and cursors, on the Cartesian formats
         self.markers_check = QCheckBox("Markers")
-        self.markers_check.setToolTip("Mark the peak, the half-power beamwidth and the first "
-                                      "sidelobe of each co-pol trace (gain cuts)")
+        self.markers_check.setToolTip("Draw the markers in the marker table (points, maxima and "
+                                      "minima on any trace, beam analysis on theta cuts); their "
+                                      "readings are listed under the plot")
         self.markers_check.toggled.connect(lambda _c: self.update_plot_formatting())
         format_layout.addWidget(self.markers_check)
         self.markers_btn = QPushButton("…")
         self.markers_btn.setMaximumWidth(26)
-        self.markers_btn.setToolTip("Choose which markers to draw, at which levels and angles, "
-                                    "for all patterns or one at a time")
+        self.markers_btn.setToolTip("The marker table: add, edit and choose how each marker "
+                                    "is shown")
         self.markers_btn.clicked.connect(self.open_markers_dialog)
         format_layout.addWidget(self.markers_btn)
         self.cursors_check = QCheckBox("Cursors")
@@ -245,8 +246,11 @@ class PlotWidget(QWidget):
         # panel that can be collapsed, so many traces cannot crowd the plot.
         self.readout_label = ReadoutPanel()
         self.readout_label.setVisible(False)
+        self.marker_readout = MarkerReadout()
+        self.marker_readout.setVisible(False)
         self._marker_artists = []
         self._marker_text = ""
+        self._marker_readings = []
         self._cursor_text = ""
         self.cursors = CursorTracker(self.canvas, lambda: self._data_axes or list(self.figure.axes),
                                      toolbar=self.toolbar)
@@ -256,6 +260,7 @@ class PlotWidget(QWidget):
         layout.addWidget(self.toolbar)
         layout.addWidget(self.canvas)
         layout.addLayout(format_layout)
+        layout.addWidget(self.marker_readout)
         layout.addWidget(self.readout_label)
         
         self.setLayout(layout)
@@ -683,8 +688,8 @@ class PlotWidget(QWidget):
         for widget in (self.z_label, self.z_min_edit, self.z_to_label, self.z_max_edit):
             widget.setVisible(is_image)
         self.smooth_check.setVisible(is_image)
-        self.markers_check.setVisible(fmt in self.MARKER_FORMATS)
-        self.markers_btn.setVisible(fmt in self.MARKER_FORMATS)
+        self.markers_check.setVisible(view.markers)
+        self.markers_btn.setVisible(view.markers)
         self.cursors_check.setVisible(fmt in self.CURSOR_FORMATS)
         self.masks_btn.setVisible(fmt in self.MASK_FORMATS)
         if fmt in self.CURSOR_FORMATS and self.cursors_check.isChecked():
@@ -867,19 +872,35 @@ class PlotWidget(QWidget):
         logger.info("Exported %d trace(s) to %s", len(traces), file_path)
 
     # --------------------------------------------------- markers / cursors
-    MARKER_TRACE_LIMIT = 6
-
     def _markers_apply(self) -> bool:
-        fmt = self.current_plot_format
-        if not self.markers_check.isChecked() or fmt not in self.MARKER_FORMATS:
-            return False
-        if self.current_statistics_enabled:
-            return False
-        # The amplitude panel is always gain; the others follow the value type
-        return fmt == 'amp_phase' or self.current_value_type == 'gain'
+        return (self.markers_check.isChecked()
+                and get_view(self.current_plot_format).markers)
+
+    def _plot_traces(self, axes) -> list:
+        """The lines on the Cartesian data axes as the markers see them."""
+        from ..plotting import trace_name
+
+        traces = []
+        multi = len(axes) > 1
+        for index, ax in enumerate(axes):
+            ylabel = ax.get_ylabel() or ''
+            unit = ylabel[ylabel.rfind('(') + 1:ylabel.rfind(')')] if '(' in ylabel else ''
+            unit = {'degrees': '°', 'deg': '°'}.get(unit, unit)
+            gain = 'gain' in ylabel.lower() or (self.current_value_type == 'gain'
+                                                 and 'phase' not in ylabel.lower())
+            panel = ax.get_title() if multi else ''
+            for line in ax.get_lines():
+                name = trace_name(line)
+                if not name or not line.get_visible():
+                    continue
+                traces.append(Trace(name=f"[{panel}] {name}" if panel else name,
+                                    pattern=line.get_gid(), x=line.get_xdata(), y=line.get_ydata(),
+                                    color=line.get_color(), axes_index=index,
+                                    cross='cross' in name.lower(), gain=gain, y_unit=unit))
+        return traces
 
     def _draw_markers(self, axes=None):
-        """Mark the co-pol traces on the gain axes as the marker config asks."""
+        """Evaluate the marker table on the plotted traces, draw it and fill the readout."""
         for artist in self._marker_artists:
             try:
                 artist.remove()
@@ -887,52 +908,49 @@ class PlotWidget(QWidget):
                 pass
         self._marker_artists = []
         self._marker_text = ""
-        axes = list(self._marker_axes) if axes is None else list(axes)
+        self._marker_readings = []
+        axes = [a for a in (self._data_axes if axes is None else axes)
+                if a is not None and not hasattr(a, 'set_theta_zero_location')]
+        traces = self._plot_traces(axes)
+        x_axis = get_view(self.current_plot_format).x_axis
+        if self.markers_dialog is not None and self.markers_dialog.isVisible():
+            self._update_marker_dialog_context(traces, x_axis)
         if not axes or not self._markers_apply():
+            self.marker_readout.setVisible(False)
             self._update_readout()
             return
-        summaries = []
-        count = 0
-        for ax in axes:
-            if ax is None or hasattr(ax, 'set_theta_zero_location'):
-                continue
-            panel = f"[{ax.get_title()}] " if len(axes) > 1 and ax.get_title() else ""
-            seen_per_pattern: dict = {}
-            for line in ax.get_lines():
-                label = line.get_label()
-                name = line.get_gid()
-                if not line.get_visible() or 'cross' in label.lower():
-                    continue
-                if label.startswith('_') and name is None:
-                    continue
-                marker_set = self.marker_config.for_pattern(name)
-                if marker_set is None:
-                    continue
-                if count >= self.MARKER_TRACE_LIMIT:
-                    break
-                theta, values = line.get_xdata(), line.get_ydata()
-                metrics = analyze_cut(theta, values, levels_db=levels_for(marker_set))
-                customs = custom_values(theta, values, marker_set)
-                if metrics is None and not customs:
-                    continue
-                count += 1
-                self._marker_artists += draw_markers(ax, metrics, color=line.get_color(),
-                                                     marker_set=marker_set, customs=customs)
-                # A comparison labels only the first cut of each pattern
-                if label.startswith('_'):
-                    k = seen_per_pattern.get(name, 1) + 1
-                    seen_per_pattern[name] = k
-                    shown = f"{name} (cut {k})"
-                else:
-                    seen_per_pattern.setdefault(name, 1)
-                    shown = label
-                summaries.append(f"{panel}{shown}: {describe(metrics, marker_set, customs)}")
-        if count >= self.MARKER_TRACE_LIMIT:
-            summaries.append(f"… only the first {self.MARKER_TRACE_LIMIT} traces are marked")
-        self._marker_text = "\n".join(summaries)
+        readings = evaluate(self.marker_config, traces, x_axis)
+        self._marker_readings = readings
+        for reading in readings:
+            if reading.marker.show:
+                ax = axes[reading.trace.axes_index]
+                ylim = ax.get_ylim()
+                self._marker_artists += draw_reading(ax, reading)
+                ax.set_ylim(ylim)            # markers must not rescale the plot
+        rows = readout_rows(readings, x_axis)
+        self._marker_text = readout_text(rows)
+        limited = sum(1 for m in self.marker_config.markers if m.applies_to_axis(x_axis)
+                      and sum(r.marker is m for r in readings) >= self.marker_config.trace_limit)
+        note = (f"(markers stop at {self.marker_config.trace_limit} traces each)"
+                if limited else "")
+        self.marker_readout.set_rows(rows, note)
+        self.marker_readout.setVisible(bool(rows))
         self._update_readout()
-        if self.markers_dialog is not None and self.markers_dialog.isVisible():
-            self.markers_dialog.set_patterns(self.pattern_names())
+
+    def _update_marker_dialog_context(self, traces, x_axis):
+        default_x = None
+        pinned = self.cursors.pinned()
+        if pinned:
+            default_x = pinned[0][0]
+        elif self._data_axes:
+            lo, hi = self._data_axes[0].get_xlim()
+            default_x = round((lo + hi) / 2.0, 3)
+        self.markers_dialog.set_context(x_axis, self.pattern_names(),
+                                        [t.name for t in traces], default_x)
+
+    def marker_readings(self) -> list:
+        """The marker readings on the plot (pattern_markers.Reading)."""
+        return list(self._marker_readings)
 
     def pattern_names(self) -> list:
         """Names of the patterns on the plot, in drawing order."""
@@ -959,7 +977,10 @@ class PlotWidget(QWidget):
             self.markers_dialog.config_changed.connect(self._on_marker_config_changed)
         else:
             self.markers_dialog.set_config(self.marker_config)
-        self.markers_dialog.set_patterns(self.pattern_names())
+        axes = [a for a in self._data_axes
+                if a is not None and not hasattr(a, 'set_theta_zero_location')]
+        self._update_marker_dialog_context(self._plot_traces(axes),
+                                           get_view(self.current_plot_format).x_axis)
         if not self.markers_check.isChecked():
             self.markers_check.setChecked(True)      # opening the dialog means "I want markers"
         self.markers_dialog.show()
@@ -983,7 +1004,8 @@ class PlotWidget(QWidget):
         self._update_readout()
 
     def _update_readout(self):
-        parts = [t for t in (self._cursor_text, self._mask_text, self._marker_text) if t]
+        # Marker readings have their own table (marker_readout)
+        parts = [t for t in (self._cursor_text, self._mask_text) if t]
         self.readout_label.setText("\n".join(parts))
         self.readout_label.setVisible(bool(parts))
 

@@ -166,7 +166,8 @@ class TestFormatsInWidget:
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='small_multiples'))
         assert widget.markers_check.isVisible() and widget.cursors_check.isVisible()
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='sweep'))
-        assert not widget.markers_check.isVisible() and widget.cursors_check.isVisible()
+        assert widget.markers_check.isVisible() and widget.cursors_check.isVisible()
+        assert not widget.masks_btn.isVisible()
 
     def test_limits_are_kept_per_format(self, widget):
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='1d_cut'))
@@ -181,8 +182,10 @@ class TestFormatsInWidget:
                            **base(plot_format='small_multiples', phi_angles=[0.0], show_cross_pol=False))
         widget.markers_check.setChecked(True)
         qapp.processEvents()
-        assert len(widget._marker_text.splitlines()) == 2
-        assert widget._marker_text.startswith('[8000.0 MHz]')
+        rows = widget.marker_readout.rows()
+        peaks = [r for r in rows if r[2] == 'Peak']
+        assert len(peaks) == 2                        # one per panel
+        assert peaks[0][1].startswith('[8000.0 MHz]')
 
     def test_style_applies_to_every_panel(self, widget):
         from antenna_pattern_viewer.plot_style import PlotStyle

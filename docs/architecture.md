@@ -47,6 +47,7 @@ src/antenna_pattern_viewer/
 |-- plotting.py                  # Standalone plotting functions (plot_pattern_cut, frequency_response, etc.)
 |-- plot_layouts.py              # Polar cut, amplitude + phase, small multiples, cut-metric sweep
 |-- plot_views.py                # Registry of 2D plot views: key, x axis, layout, supported tools
+|-- pattern_markers.py           # Marker table model: Marker, MarkerConfig, evaluate(), readout rows, drawing
 |
 |-- widgets/
 |   |-- __init__.py

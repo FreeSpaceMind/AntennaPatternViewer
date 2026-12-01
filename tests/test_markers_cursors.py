@@ -85,9 +85,10 @@ class TestMarkersInWidget:
         assert widget._marker_artists                      # something was drawn
         assert len(widget.figure.axes[0].get_lines()) == lines
         assert len(widget.get_plotted_data()[2]) == lines
-        text = widget.readout_label.text()
-        assert widget.readout_label.isVisible()
-        assert 'φ=0.0°: peak' in text and 'cross' not in text
+        rows = widget.marker_readout.rows()
+        assert widget.marker_readout.isVisibleTo(widget)
+        assert ['M1', 'φ=0.0°', 'Peak'] == rows[0][:3]
+        assert not any('cross' in r[1] for r in rows)
 
     def test_markers_survive_a_replot_and_clear_when_off(self, widget, qapp):
         widget.update_plot(pattern=make_pattern(), **COMMON)
@@ -96,7 +97,7 @@ class TestMarkersInWidget:
         assert widget._marker_artists and widget._marker_artists[0].axes is widget.figure.axes[0]
         widget.markers_check.setChecked(False)
         qapp.processEvents()
-        assert widget._marker_artists == [] and not widget.readout_label.isVisible()
+        assert widget._marker_artists == [] and not widget.marker_readout.isVisible()
 
     def test_not_on_phase_or_polar(self, widget, qapp):
         widget.update_plot(pattern=make_pattern(), **dict(COMMON, value_type='phase'))

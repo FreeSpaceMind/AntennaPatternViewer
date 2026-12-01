@@ -180,7 +180,7 @@ class TestPlotWidget:
 
     def test_strip_tools_follow_the_view(self, widget):
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base())
-        assert not widget.markers_check.isVisibleTo(widget)
+        assert widget.markers_check.isVisibleTo(widget)      # the marker table works here too
         assert not widget.masks_btn.isVisibleTo(widget)
         assert widget.cursors_check.isVisibleTo(widget)
         assert widget.x_phi_min_edit.isVisibleTo(widget)

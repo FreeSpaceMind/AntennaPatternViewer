@@ -297,7 +297,7 @@ The component dropdown maps to internal field accessors:
 
 ### Statistics Group
 
-When multiple phi cuts are selected, statistical analysis can be performed across them. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. The group is available for the 1D Cut, 2D Polar and Frequency Response formats.
+When multiple phi cuts are selected, statistical analysis can be performed across them. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. On the 2D Polar format the map shows, at every (θ, φ), the statistic across the selected frequencies: mean, median or RMS of the value, or for **std** and **percentile** the spread (σ, or upper minus lower percentile), with the colour bar labelled accordingly. The group is available for the 1D Cut, 2D Polar and Frequency Response formats.
 
 | Control | Description |
 |---------|-------------|
@@ -322,7 +322,7 @@ Given $N$ selected phi cuts with gain values $G_1(\theta), G_2(\theta), \ldots, 
 
 | Control | Description |
 |---------|-------------|
-| **Enable Multi-Pattern Plot** | Checkbox (default: on). When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Against frequency each pattern is drawn over its own frequencies, so the patterns need not share a frequency grid |
+| **Enable Multi-Pattern Plot** | Checkbox (default: on). When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Each pattern is drawn in its own colour for the selected Component, at every selected frequency (against θ) or over its own frequencies (against frequency, so the patterns need not share a frequency grid). Hovering a trace with Cursors on names its pattern, frequency and cut |
 | **Status label** | Shows compatibility information between the active pattern and comparison set |
 
 **Status label color coding:**
@@ -754,7 +754,7 @@ Against **frequency** (X-axis = Frequency):
 | **Small Multiples** | One panel per selected φ cut, each showing the selected θ directions, with shared axes |
 | **Cut Metrics** | A pattern metric against frequency, one trace per selected φ cut (formerly *Frequency Sweep*). The **Sweep metric** combo (shown only for this format) offers peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint), boresight cross-polar discrimination and first null depth. Metrics are read from each cut the way the markers read them |
 
-Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Markers and masks are defined in θ and are offered only on the theta formats; cursors read the frequency in MHz on the frequency formats.
+Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Masks are defined in θ and are offered only on the theta formats; markers work on both axes (see Markers), and cursors read the frequency in MHz on the frequency formats.
 
 **Plot strip:** the row under the canvas holds Grid, Legend, Normalize, Smooth (2D only), the axis limit fields, Reset Scale, Export Plot Data and Style…. Axis limits are remembered per loaded pattern and survive processing toggles, so a MARS on/off comparison keeps its scale.
 
@@ -773,13 +773,34 @@ The header offers built-in presets (Default, Publication, Presentation, Dark); a
 
 Legend and grid *visibility* stay on the plot strip; the dialog controls how they look.
 
-### Pattern Markers
+### Markers
 
-**Markers** on the plot strip (1D Cut, Amplitude + Phase and Small Multiples) draws, on every co-pol trace of a gain cut, the markers chosen in the **…** dialog next to it: the peak, the beamwidth at one or more levels below the peak as a bracket, the first sidelobe, the first nulls, and the trace value at any angles you name. The numbers come from the FarFieldSpherical metrics module, so a marker, a frequency sweep and a script agree. A sided cut whose peak sits at θ = 0 holds only half the lobe; its beamwidth is taken as symmetric and labelled "(sym.)".
+**Markers** on the plot strip turns markers on for the Cartesian formats on either axis (everything except 2D Polar and Polar Cut); **…** next to it opens the marker table. The table is a floating, non-modal dialog; edits apply live and the markers stay on the plot when it is closed.
 
-The dialog is non-modal and floats; the markers stay on the plot when it is closed, and survive replots and processing changes. **Applies to** selects the default set, which every pattern follows, or one pattern on the plot: editing a pattern's set gives it its own, so the two copies of a file in a comparison can carry different markers, and **Draw markers on this pattern** switches one pattern's markers off. **Use default for this pattern** drops the override. Beamwidth levels and custom angles are comma-separated lists, for example `3, 10` and `-30, 0, 30`. Up to six traces are marked to keep the plot readable; cross-pol traces, phase, axial ratio, statistics and the polar view are not marked. The configuration is saved with a session.
+**Marker types** (Add marker ▾):
 
-The readout under the strip lists one line per marked trace. It has a fixed height with a scrollbar, and the **Readout** toggle collapses it to a single summary line so many traces cannot crowd the plot.
+| Type | Position column | What it reads |
+|------|-----------------|---------------|
+| **Point at x** | An x value: θ in degrees, or frequency in MHz | The trace value at that x, interpolated between samples |
+| **Maximum** / **Minimum** | A search range `low : high` (either end may be blank); blank searches the whole trace | The highest or lowest sample of the trace in the range, so it follows the data rather than a fixed angle: peak gain within ±30°, minimum gain over 9–11 GHz |
+| **Beam analysis** | Beamwidth levels below the peak in dB, e.g. `3, 10` | Peak, beamwidths, first sidelobe and first nulls of a gain cut against θ (choose which under the table). The numbers come from the FarFieldSpherical metrics module, so a marker, a cut-metric sweep and a script agree. A sided cut with its peak at θ = 0 holds half the lobe; its beamwidth is taken as symmetric and labelled "(sym.)" |
+
+**Columns:**
+
+| Column | Meaning |
+|--------|---------|
+| **Show** | Draw the marker on the plot. A hidden marker still gives readout rows |
+| **Name** | Shown on the plot and in the readout; names are unique |
+| **Axis** | The plots the marker appears on: Theta, Frequency or Any. A point at 10 is 10° on a cut and is not drawn at 10 MHz on a frequency response. A new marker takes the axis of the plot on screen; Beam analysis is always Theta. Any suits a Maximum or Minimum without a range |
+| **Target** | All traces, all traces of one pattern, or one named trace. Cross-pol traces are only marked when named explicitly |
+| **Relative to** | Another marker: the readout adds Δ position and Δ value from it, taken on the same trace when the reference marks that trace, otherwise from the reference's first reading; the plot label shows the Δ value. Use it for the gain drop from band centre to band edge, or a level relative to the peak |
+| **Colour** | The trace's colour by default, or a fixed colour (menu on the button) |
+| **Label** | Text next to the symbol |
+| **Readout** | Rows in the readout table |
+
+A new Point marker starts at cursor A when one is pinned, otherwise in the middle of the x axis. **Duplicate**, **Remove** and the arrows (order in the table and readout) act on the selected row; **Traces per marker** caps how many traces one marker is evaluated on (8 by default); **Restore defaults** brings back the default table (beam analysis on θ cuts, maximum on frequency traces). Markers are saved with a session; a session saved with the earlier marker settings loads with those settings converted to rows.
+
+**Readout table.** Under the plot strip, one row per reading: marker, trace, what was read, position, value, Δ position and Δ value. A beam analysis gives a row per quantity (peak, each beamwidth, sidelobe, null). The table has a fixed height with a scrollbar, the header collapses it, and **Copy** puts it on the clipboard as tab-separated text for a spreadsheet. On multi-panel formats each trace is prefixed with its panel. Markers never rescale the axes, and they are not traces: the data export, the Series table and the cursors ignore them.
 
 ### Cursors
 

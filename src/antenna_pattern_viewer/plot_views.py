@@ -39,7 +39,7 @@ class PlotView:
     layout: str                 # 'cut', '2d_polar', 'polar_cut', 'amp_phase', 'small_multiples', 'sweep'
     polar: bool = False         # draws on polar axes
     multi_axes: bool = False    # creates its own axes
-    markers: bool = False       # angular markers (peak, beamwidth, sidelobe)
+    markers: bool = False       # the marker table (point, max/min, beam analysis on theta)
     cursors: bool = True        # data tips and A/B cursors
     masks: bool = False         # specification masks (defined against theta)
     statistics: bool = False    # the Statistics group replaces the traces
@@ -66,11 +66,12 @@ VIEWS: Dict[str, PlotView] = {view.key: view for view in (
              multi_axes=True, markers=True, masks=True),
     # --- against frequency
     PlotView('freq_cut', 'Frequency Response', 'frequency', 'cut',
-             statistics=True, comparison=True),
-    PlotView('freq_amp_phase', 'Amplitude + Phase', 'frequency', 'amp_phase', multi_axes=True),
+             markers=True, statistics=True, comparison=True),
+    PlotView('freq_amp_phase', 'Amplitude + Phase', 'frequency', 'amp_phase',
+             multi_axes=True, markers=True),
     PlotView('freq_small_multiples', 'Small Multiples', 'frequency', 'small_multiples',
-             multi_axes=True),
-    PlotView('sweep', 'Cut Metrics', 'frequency', 'sweep'),
+             multi_axes=True, markers=True),
+    PlotView('sweep', 'Cut Metrics', 'frequency', 'sweep', markers=True),
 )}
 
 DEFAULT_VIEW: Dict[str, str] = {'theta': '1d_cut', 'frequency': 'freq_cut'}
