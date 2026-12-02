@@ -131,9 +131,9 @@ class TestViewPanel:
         panel.set_plot_format('2d_polar')
         assert not panel.phi_group.isVisibleTo(panel) and not panel.show_cross_pol.isVisibleTo(panel)
         panel.set_plot_format('sweep')
-        panel.sweep_metric_combo.setCurrentIndex(panel.sweep_metric_combo.findData('directivity'))
+        panel.set_sweep_metric('directivity')
         assert not panel.phi_group.isVisibleTo(panel)
-        panel.sweep_metric_combo.setCurrentIndex(panel.sweep_metric_combo.findData('hpbw'))
+        panel.set_sweep_metric('hpbw')
         assert panel.phi_group.isVisibleTo(panel)
 
     def test_comparison_status_knows_the_format(self, panel):
@@ -262,9 +262,16 @@ class TestMainWindow:
     def window(self, qapp, instance_factory):
         from antenna_pattern_viewer import AntennaPatternWidget
 
+        from PyQt6.QtCore import QCoreApplication, QEvent
+
         w = AntennaPatternWidget()
         w.data_model.add_instance(instance_factory('a', freqs=FREQS))
-        return w
+        yield w
+        # Destroy it now, not whenever garbage collection gets to it: a
+        # redraw queued by a half-destroyed window would land in a later test
+        w.close()
+        w.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
     def test_readouts_live_in_the_dock(self, window):
         readouts = window.plot_2d.plot_widget.readouts

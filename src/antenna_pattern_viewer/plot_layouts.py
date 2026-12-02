@@ -274,30 +274,85 @@ def sweep_metrics(pattern, phi, component='e_co') -> Dict[str, np.ndarray]:
     return out
 
 
-# Whole-pattern metrics: one value per frequency for the pattern as a whole
-PATTERN_METRICS: Dict[str, str] = {
+# Whole-pattern metrics: one value per frequency for the pattern as a whole,
+# grouped by what they are for (METRIC_CATEGORIES)
+POINTING_METRICS: Dict[str, str] = {
+    'peak_direction': 'Beam direction, azimuth and elevation (deg)',
+    'pointing_error': 'Pointing error from the target (deg)',
+    'pattern_squint': 'Squint between patterns (deg)',
+    'xpd_contour': 'Worst XPD within the contour (dB)',
+}
+GAIN_METRICS: Dict[str, str] = {
     'directivity': 'Peak directivity (dBi)',
     'peak_gain_total': 'Peak gain, total field (dBi)',
     'radiation_efficiency': 'Radiation efficiency (%)',
-    'feed_efficiencies': 'Feed efficiencies (%)',
-    'aperture_efficiency': 'Aperture efficiency (%)',
+    'reflector_aperture_efficiency': 'Aperture efficiency, G / (πD/λ)² (%)',
+    'main_beam_efficiency': 'Main-beam efficiency (%)',
+}
+FEED_LABELS: Dict[str, str] = {
+    'feed_efficiencies': 'Feed efficiencies, all five (%)',
+    'aperture_efficiency': 'Predicted aperture efficiency (%)',
     'spillover_efficiency': 'Spillover efficiency (%)',
     'taper_efficiency': 'Taper efficiency (%)',
     'phase_efficiency': 'Phase efficiency (%)',
     'polarization_efficiency': 'Polarization efficiency (%)',
+}
+COVERAGE_LABELS: Dict[str, str] = {
     'coverage_min_gain': 'Minimum gain over region (dBi)',
     'coverage_mean_gain': 'Mean gain over region (dBi)',
     'coverage_fraction': 'Region at or above threshold (%)',
 }
-FEED_METRICS = ('feed_efficiencies', 'aperture_efficiency', 'spillover_efficiency',
-                'taper_efficiency', 'phase_efficiency', 'polarization_efficiency')
-COVERAGE_METRICS = ('coverage_min_gain', 'coverage_mean_gain', 'coverage_fraction')
+PATTERN_METRICS: Dict[str, str] = {**POINTING_METRICS, **GAIN_METRICS, **FEED_LABELS,
+                                   **COVERAGE_LABELS}
+FEED_METRICS = tuple(FEED_LABELS)
+COVERAGE_METRICS = tuple(COVERAGE_LABELS)
 ALL_METRICS: Dict[str, str] = {**SWEEP_METRICS, **PATTERN_METRICS}
+
+# key: (title, what it is for, metrics). The View panel shows the title in
+# its Category list and the purpose under it.
+METRIC_CATEGORIES = {
+    'beam_shape': ("Beam shape (per φ cut)",
+                   "Read from each selected φ cut, one trace per cut: beamwidth, sidelobes, "
+                   "nulls, peak angle, boresight values. Any antenna.",
+                   SWEEP_METRICS),
+    'pointing': ("Beam pointing & polarization",
+                 "Where the beam points and how pure its polarization is, from the whole "
+                 "sphere (the peak is refined between samples). Any antenna; made for "
+                 "high-gain reflectors whose beam is not at θ = 0.",
+                 POINTING_METRICS),
+    'gain': ("Gain & efficiency",
+             "How much gain the antenna achieves and where its power goes. Radiation and "
+             "aperture efficiency need a file holding calibrated gain. Aperture efficiency "
+             "is the figure for a reflector's (or any aperture antenna's) own pattern.",
+             GAIN_METRICS),
+    'feed': ("Feed illumination",
+             "For a feed's own pattern: predicts how well it would illuminate a prime-focus "
+             "paraboloid of half-angle θ₀. Not for a reflector's far field: use Gain & "
+             "efficiency → Aperture efficiency for that.",
+             FEED_LABELS),
+    'coverage': ("Coverage",
+                 "Gain statistics over the coverage region set in Metric Settings.",
+                 COVERAGE_LABELS),
+}
+
+
+def metric_category(metric: str) -> str:
+    """The METRIC_CATEGORIES key a metric belongs to."""
+    for key, (_title, _purpose, metrics) in METRIC_CATEGORIES.items():
+        if metric in metrics:
+            return key
+    return 'beam_shape'
+
 
 DEFAULT_OPTIONS = {
     'reflector_half_angle': 60.0,       # degrees, for the feed efficiencies
     'coverage_region': None,            # farfield_spherical region dict; None = 20 deg cone
     'coverage_threshold': 0.0,          # dBi, for coverage_fraction
+    'reflector_diameter': 1.0,          # metres, for the aperture efficiency
+    'target_theta': 0.0,                # degrees, for the pointing error
+    'target_phi': 0.0,
+    'xpd_contour_db': 1.0,              # dB below the co-pol peak, for the XPD contour
+    'main_beam_half_angle': 0.0,        # degrees; 0 = the first-null cone
 }
 
 
@@ -327,6 +382,26 @@ def pattern_metric(pattern, metric: str, component: str = 'e_co', options=None):
         names = (ffs.EFFICIENCY_NAMES if metric == 'feed_efficiencies'
                  else (metric[:-len('_efficiency')],))
         return [(name.capitalize(), 100.0 * getattr(eff, name)) for name in names]
+    if metric == 'peak_direction':
+        beam = ffs.peak_direction(pattern, component)
+        return [('Azimuth', beam.azimuth), ('Elevation', beam.elevation)]
+    if metric == 'pointing_error':
+        return [('Pointing error', ffs.pointing_error(pattern, float(opts['target_theta']),
+                                                      float(opts['target_phi']), component))]
+    if metric == 'xpd_contour':
+        result = ffs.xpd_within_contour(pattern, float(opts['xpd_contour_db']))
+        return [('Worst XPD', result.worst_xpd)]
+    if metric == 'reflector_aperture_efficiency':
+        return [('Aperture efficiency',
+                 100.0 * ffs.aperture_efficiency(pattern, float(opts['reflector_diameter'])))]
+    if metric == 'main_beam_efficiency':
+        cone = float(opts['main_beam_half_angle'] or 0.0)
+        result = ffs.main_beam_efficiency(pattern, cone if cone > 0 else None)
+        return [('Main-beam efficiency', 100.0 * result.efficiency)]
+    if metric == 'pattern_squint':
+        raise ValueError("Squint between patterns compares the active pattern with the "
+                         "patterns ticked for comparison: tick one in the pattern list (for "
+                         "example the measurement with the other polarization)")
     if metric in COVERAGE_METRICS:
         region = ffs.region_from_dict(opts['coverage_region'])
         stats = ffs.coverage_statistics(pattern, region, component,
@@ -344,6 +419,16 @@ def _metric_title(metric: str, options) -> str:
     title = f"{ALL_METRICS[metric]} vs frequency"
     if metric in FEED_METRICS:
         title += f" (θ₀ = {float(opts['reflector_half_angle']):g}°)"
+    elif metric == 'reflector_aperture_efficiency':
+        title += f" (D = {float(opts['reflector_diameter']):g} m)"
+    elif metric == 'pointing_error':
+        title += (f" (target θ = {float(opts['target_theta']):g}°, "
+                  f"φ = {float(opts['target_phi']):g}°)")
+    elif metric == 'xpd_contour':
+        title += f" (−{abs(float(opts['xpd_contour_db'])):g} dB contour)"
+    elif metric == 'main_beam_efficiency':
+        cone = float(opts['main_beam_half_angle'] or 0.0)
+        title += f" (cone {cone:g}°)" if cone > 0 else " (first-null cone)"
     elif metric in COVERAGE_METRICS:
         import farfield_spherical as ffs
         title += f"\nRegion: {ffs.region_from_dict(opts['coverage_region']).describe()}"
@@ -370,6 +455,19 @@ def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component=
     if ax is None:
         ax = Figure(figsize=(10, 6)).add_subplot(111)
     multi = len(patterns) > 1
+    if metric == 'pattern_squint':
+        # Inherently between patterns: the active one against each other
+        if len(patterns) < 2:
+            pattern_metric(patterns[0], metric, component, options)     # raises the reason
+        import farfield_spherical as ffs
+        palette = _line_colors(colors, len(patterns))
+        for k in range(1, len(patterns)):
+            freqs, squint = ffs.beam_squint(patterns[0], patterns[k], component)
+            label = f"{labels[0]} vs {labels[k]}"
+            line = ax.plot(freqs / freq_scale(), squint, 'o-', color=palette[k], markersize=4,
+                           label=label, gid=labels[k])[0]
+            set_trace_name(line, label)
+        patterns = []                  # drawn; skip the per-pattern loop
     for k, (pattern, name) in enumerate(zip(patterns, labels)):
         x = np.asarray(pattern.frequencies, dtype=float) / freq_scale()
         if metric in SWEEP_METRICS:
@@ -401,7 +499,14 @@ def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component=
             set_trace_name(line, label)
     ax.set_xlabel(freq_axis_label())
     ax.set_ylabel(ALL_METRICS[metric])
-    ax.set_title(title or _metric_title(metric, options))
+    shown_title = title or _metric_title(metric, options)
+    if title is None and metric in ('reflector_aperture_efficiency', 'radiation_efficiency'):
+        values = np.concatenate([np.asarray(l.get_ydata(), float) for l in ax.get_lines()] or [[]])
+        if values.size and np.nanmax(values) > 100.0:
+            check = ("the diameter and the gain calibration"
+                     if metric == 'reflector_aperture_efficiency' else "the gain calibration")
+            shown_title += f"\nAbove 100 %: check {check}"
+    ax.set_title(shown_title)
     ax.grid(True, alpha=0.3)
     if ax.get_lines():
         ax.legend(loc='best')

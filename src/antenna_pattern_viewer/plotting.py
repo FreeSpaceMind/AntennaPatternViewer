@@ -144,7 +144,8 @@ def _draw_contours(ax, x, y, data, absolute_levels):
 
 
 def _plot_map_cartesian(ax, fig_size, theta, phi, data, projection, value_type, cmap, vmin,
-                        vmax, title, colorbar, units, cbar_label, absolute_levels, region):
+                        vmax, title, colorbar, units, cbar_label, absolute_levels, region,
+                        extent=None):
     """The 2D map on Cartesian axes in a theta-phi, u-v or az/el projection."""
     from farfield_spherical import resample_to_projection
     from farfield_spherical.projections import azel_to_theta_phi, uv_to_theta_phi
@@ -161,8 +162,9 @@ def _plot_map_cartesian(ax, fig_size, theta, phi, data, projection, value_type, 
     phi_u, idx = np.unique(np.round(phi_mod, 9), return_index=True)
     data = np.asarray(data, float)[:, idx]
     method = 'nearest' if value_type == 'phase' else 'linear'
-    x, y, grid, x_label, y_label = resample_to_projection(theta, phi_u, data, projection,
-                                                          method=method)
+    x, y, grid, x_label, y_label = resample_to_projection(
+        theta, phi_u, data, projection, method=method,
+        extent=extent if projection in ('uv', 'azel') else None)
     im = ax.pcolormesh(x, y, grid, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto',
                        rasterized=True)
     if absolute_levels is not None:
@@ -1707,6 +1709,7 @@ def plot_pattern_2d_polar(
     projection: str = 'polar',
     contour_levels: Optional[List[float]] = None,
     region: Optional[Any] = None,
+    map_extent: Optional[Tuple[float, float, float, float]] = None,
 ) -> Tuple[plt.Figure, Optional[Any]]:
     """
     Create a 2D color plot of the antenna pattern using polar projection.
@@ -1724,7 +1727,9 @@ def plot_pattern_2d_polar(
     plain axes. ``contour_levels`` draws contour lines: for gain they are
     dB relative to the map's peak (e.g. [-3, -10]), otherwise values.
     ``region`` (a farfield_spherical region or its dict) outlines a
-    coverage region on the map.
+    coverage region on the map. ``map_extent`` (x0, x1, y0, y1) is the
+    window the u-v or az/el map is resampled over; by default the part the
+    data covers, so a pattern measured to a few degrees fills the map.
     
     Automatically detects if pattern data is in 'central' format (common for antenna
     measurements) and temporarily converts to 'sided' format for proper 2D polar 
@@ -1878,7 +1883,7 @@ def plot_pattern_2d_polar(
             cmap, vmin, vmax, title or default_title, colorbar, units,
             f'{value_type_label} ({units})' if statistic is not None else
             f"{VALUE_PREFIX.get(value_type, value_type).replace('AR', 'Axial ratio')} ({units})",
-            absolute_levels, region)
+            absolute_levels, region, map_extent)
 
     # Ensure phi_angles are sorted and data columns match the sorted order
     phi_sort_idx = np.argsort(phi_angles)

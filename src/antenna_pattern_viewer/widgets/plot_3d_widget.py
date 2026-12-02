@@ -171,6 +171,9 @@ class Plot3DWidget(QWidget):
         self._timer.start()
 
     def _redraw_if_visible(self):
+        from PyQt6 import sip
+        if sip.isdeleted(self) or sip.isdeleted(self.status):
+            return                      # the window is being torn down
         if not self._stale:
             return
         if not self.isVisible():

@@ -192,23 +192,33 @@ class ViewPanel(QWidget):
         stats_layout.addWidget(self.statistic_box)
         plot_layout.addWidget(self.stats_group)
 
-        # Metric, shown only for the Metrics format: per-cut metrics (one
-        # trace per phi cut) and whole-pattern metrics, under headings
+        # Metrics format: a category (what the analysis is for, with a note
+        # saying so) and a metric within it
+        from ..plot_layouts import METRIC_CATEGORIES
         self.sweep_row = QWidget()
-        row4 = QHBoxLayout(self.sweep_row)
-        row4.setContentsMargins(0, 0, 0, 0)
-        row4.addWidget(QLabel("Metric:"))
+        sweep = QVBoxLayout(self.sweep_row)
+        sweep.setContentsMargins(0, 0, 0, 0)
+        cat_row = QHBoxLayout()
+        cat_row.addWidget(QLabel("Category:"))
+        self.metric_category_combo = QComboBox()
+        for key, (title, purpose, _metrics) in METRIC_CATEGORIES.items():
+            self.metric_category_combo.addItem(title, key)
+            self.metric_category_combo.setItemData(self.metric_category_combo.count() - 1,
+                                                   purpose, Qt.ItemDataRole.ToolTipRole)
+        self.metric_category_combo.currentIndexChanged.connect(self.on_metric_category_changed)
+        cat_row.addWidget(self.metric_category_combo, 1)
+        sweep.addLayout(cat_row)
+        metric_row = QHBoxLayout()
+        metric_row.addWidget(QLabel("Metric:"))
         self.sweep_metric_combo = QComboBox()
-        from ..plot_layouts import PATTERN_METRICS, SWEEP_METRICS
-        for heading, metrics in (("Per φ cut", SWEEP_METRICS), ("Whole pattern", PATTERN_METRICS)):
-            self.sweep_metric_combo.addItem(f"— {heading} —", None)
-            item = self.sweep_metric_combo.model().item(self.sweep_metric_combo.count() - 1)
-            item.setEnabled(False)
-            for key, label in metrics.items():
-                self.sweep_metric_combo.addItem(label, key)
-        self.sweep_metric_combo.setCurrentIndex(1)
         self.sweep_metric_combo.currentIndexChanged.connect(self.on_sweep_metric_changed)
-        row4.addWidget(self.sweep_metric_combo, 1)
+        metric_row.addWidget(self.sweep_metric_combo, 1)
+        sweep.addLayout(metric_row)
+        self.metric_purpose = QLabel("")
+        self.metric_purpose.setWordWrap(True)
+        self.metric_purpose.setStyleSheet("color: #555; font-style: italic;")
+        sweep.addWidget(self.metric_purpose)
+        self._fill_metrics('beam_shape')
         self.sweep_row.setVisible(False)
         plot_layout.addWidget(self.sweep_row)
 
@@ -337,7 +347,11 @@ class ViewPanel(QWidget):
             feed=metric in FEED_METRICS,
             region=(metric in COVERAGE_METRICS or view.layout == 'ccdf'
                     or (view.layout == '2d_polar' and self.show_region_check.isChecked())),
-            threshold=metric == 'coverage_fraction')
+            threshold=metric == 'coverage_fraction',
+            diameter=metric == 'reflector_aperture_efficiency',
+            target=metric == 'pointing_error',
+            contour=metric == 'xpd_contour',
+            cone=metric == 'main_beam_efficiency')
         self.stats_group.setVisible(view.statistics)
         self.stats_group.setEnabled(view.statistics)
         self.statistic_box.setVisible(self.enable_statistics.isChecked())
@@ -658,6 +672,39 @@ class ViewPanel(QWidget):
     def get_sweep_metric(self):
         return self.sweep_metric_combo.currentData() or 'peak_gain'
 
+    def _fill_metrics(self, category: str, select: str = None):
+        """List the category's metrics and show what the category is for."""
+        from ..plot_layouts import METRIC_CATEGORIES
+
+        _title, purpose, metrics = METRIC_CATEGORIES[category]
+        self.sweep_metric_combo.blockSignals(True)
+        try:
+            self.sweep_metric_combo.clear()
+            for key, label in metrics.items():
+                self.sweep_metric_combo.addItem(label, key)
+            self.sweep_metric_combo.setCurrentIndex(
+                max(self.sweep_metric_combo.findData(select), 0) if select else 0)
+        finally:
+            self.sweep_metric_combo.blockSignals(False)
+        self.metric_purpose.setText(purpose)
+
+    def set_sweep_metric(self, metric: str):
+        """Choose a metric by key, switching to its category."""
+        from ..plot_layouts import ALL_METRICS, metric_category
+
+        if metric not in ALL_METRICS:
+            return
+        category = metric_category(metric)
+        self.metric_category_combo.blockSignals(True)
+        self.metric_category_combo.setCurrentIndex(self.metric_category_combo.findData(category))
+        self.metric_category_combo.blockSignals(False)
+        self._fill_metrics(category, metric)
+        self.on_sweep_metric_changed()
+
+    def on_metric_category_changed(self, _index=None):
+        self._fill_metrics(self.metric_category_combo.currentData())
+        self.on_sweep_metric_changed()
+
     def on_sweep_metric_changed(self):
         self._update_visibility()
         self.parameters_changed.emit()
@@ -687,7 +734,7 @@ class ViewPanel(QWidget):
                    self.component_combo, self.show_cross_pol, self.unwrap_phase,
                    self.enable_statistics, self.traces_radio, self.show_range,
                    self.statistic_combo, self.statistic_over_combo, self.enable_comparison,
-                   self.sweep_metric_combo,
+                   self.sweep_metric_combo, self.metric_category_combo,
                    self.freq_group, self.phi_group, self.theta_group, self.projection_combo,
                    self.contours_check, self.contour_levels_edit, self.show_region_check]
         for w in widgets:
@@ -726,9 +773,7 @@ class ViewPanel(QWidget):
             if 'enable_comparison' in params:
                 self.enable_comparison.setChecked(bool(params['enable_comparison']))
             if 'sweep_metric' in params:
-                index = self.sweep_metric_combo.findData(params['sweep_metric'])
-                if index >= 0:
-                    self.sweep_metric_combo.setCurrentIndex(index)
+                self.set_sweep_metric(params['sweep_metric'])
             self.analysis_settings.set_values(params)
             if params.get('map_projection'):
                 index = self.projection_combo.findData(params['map_projection'])

@@ -706,7 +706,7 @@ Against **frequency** (X-axis = Frequency):
 | **Frequency Response** | Gain, phase or axial ratio against frequency at each selected direction (θ, φ), co-pol solid and cross-pol dotted. Normalize puts the highest plotted gain at 0 dB, or the first trace's phase at the lowest frequency at 0°. Supports statistics across the directions and pattern comparison |
 | **Amplitude + Phase** | Gain over phase against frequency for the same directions, in two stacked panels sharing the frequency axis |
 | **Small Multiples** | One panel per selected φ cut, each showing the selected θ directions, with shared axes |
-| **Metrics** | A metric against frequency (formerly *Frequency Sweep*). The **Metric** combo lists two groups. *Per φ cut* (one trace per selected cut): peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint), boresight cross-polar discrimination and first null depth, read from each cut the way the beam-analysis marker reads them. *Whole pattern* (one trace): peak directivity, peak gain of the total field, radiation efficiency, the reflector feed efficiencies, and coverage statistics; see [Whole-pattern metrics](#whole-pattern-metrics). Supports pattern comparison |
+| **Metrics** | A metric against frequency (formerly *Frequency Sweep*). Choose a **Category**, which says what the analysis is for, then a **Metric** in it; a note under the two says what the category applies to. See [Metrics by purpose](#metrics-by-purpose). Supports pattern comparison |
 
 Against **gain level** (X-axis = Gain level):
 
@@ -714,20 +714,36 @@ Against **gain level** (X-axis = Gain level):
 |--------|---------------|
 | **Coverage Distribution** | For each selected frequency, the percentage of the coverage region (Metric Settings) whose gain is at or above each level: read across at 95 % for the gain met over 95 % of the region. Weighted by solid angle. Uses the selected Component. Supports pattern comparison; a Point marker on the Gain level axis reads the percentage at a gain |
 
-#### Whole-pattern metrics
+#### Metrics by purpose
 
-Computed by FarFieldSpherical on the sided sphere, weighted by solid angle:
+The Metrics format groups its metrics by what they are for. Pick the category first; the note under the selectors repeats its purpose.
+
+**Beam shape (per φ cut).** One trace per selected φ cut, read from the cut the way the beam-analysis marker reads it: peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint within the cut), boresight XPD and first null depth. Any antenna.
+
+**Beam pointing & polarization.** From the whole sphere, so they suit high-gain reflectors whose beam is not at θ = 0. The beam peak is refined between samples by a quadratic fit of the gain (dB) over the samples within 3 dB of the peak, in the plane tangent to the sphere, so a beam a fraction of a degree wide points precisely on a coarse grid.
+
+| Metric | Definition |
+|--------|------------|
+| **Beam direction** | Azimuth and elevation of the beam peak (azimuth over elevation, boresight at 0, 0), for the selected Component |
+| **Pointing error** | The angle between the beam and the **pointing target** (θ, φ in Metric Settings) |
+| **Squint between patterns** | The angle between the active pattern's beam and each ticked comparison pattern's, e.g. the RHCP-fed and LHCP-fed measurements of an offset reflector. Needs a pattern ticked in the pattern list |
+| **Worst XPD within the contour** | The lowest co minus cross (dB) over the region where the co-polar gain is within the **XPD contour** level of its peak (Metric Settings; −1 dB and −3 dB are common). Co and cross are as assigned: Ludwig-3 for linear polarization, RHCP/LHCP for circular |
+
+**Gain & efficiency.**
 
 | Metric | Definition |
 |--------|------------|
 | **Peak directivity** | 4π U_max / P_total of the total field (the power in E_θ and E_φ together); partial spheres are extrapolated as in `calculate_directivity` |
-| **Peak gain, total field** | The highest total-field power (E_θ and E_φ together), in dBi |
-| **Radiation efficiency** | Peak gain over peak directivity. Only meaningful when the file holds calibrated gain (field magnitudes that read directly as dBi) |
-| **Feed efficiencies** | For a paraboloid whose rim subtends the **reflector half-angle θ₀** (Metric Settings), with the feed's θ = 0 at the vertex: *spillover* (power inside θ₀ / total power), *polarization* (co-pol power inside θ₀ / power inside θ₀), *taper* (illumination uniformity in the aperture), *phase* (phase uniformity) and *aperture* (their product). *Feed efficiencies* draws all five; the others one each. The phase efficiency is taken about the pattern's phase reference, so apply a Phase Center translation first. Blockage, surface error and reflector losses are not included. The pattern must reach θ₀, and power outside a partial sphere is not counted |
-| **Minimum / mean gain over region** | The lowest sample, and the solid-angle-weighted mean of linear power, inside the coverage region, for the selected Component |
-| **Region at or above threshold** | The percentage of the region's solid angle with gain at or above the **gain threshold** |
+| **Peak gain, total field** | The highest total-field power, in dBi |
+| **Radiation efficiency** | Peak gain over peak directivity. Only meaningful when the file holds calibrated gain |
+| **Aperture efficiency, G / (πD/λ)²** | The peak total-field gain over the gain of a uniformly illuminated circular aperture of the **aperture diameter D** (Metric Settings). The figure for a reflector's (or any aperture antenna's) own pattern; it includes every loss the pattern contains. Needs calibrated gain |
+| **Main-beam efficiency** | The fraction of the radiated power inside a cone about the beam axis: out to the **first null** of the azimuthally averaged pattern, or a fixed **half-angle** (Metric Settings). Needs the full sphere for the total; an Airy pattern gives the expected 83.8 % to its first null |
 
-**Metric Settings** (View panel; shown only when the view uses them) hold the reflector half-angle, the **coverage region** (a *cone* of a half-angle about a direction; a *θ/φ box*, where φ from > φ to wraps through 0°; or a *u-v polygon* of vertices in sine space, front hemisphere) and the gain threshold. A region is resolved to about half a grid step at its edge. They are saved with the view settings and with a session.
+**Feed illumination.** For a *feed's own* pattern: predicts how well it would illuminate a prime-focus paraboloid whose rim subtends the **reflector half-angle θ₀** (seen from the feed; Metric Settings), with the feed's θ = 0 at the vertex: *spillover* (power inside θ₀ / total power), *polarization* (co-pol power inside θ₀ / power inside θ₀), *taper* (illumination uniformity in the aperture), *phase* (phase uniformity) and the *predicted aperture efficiency* (their product). The phase efficiency is taken about the pattern's phase reference, so apply a Phase Center translation first. Blockage, surface error, struts and reflector losses are not included, and the model is a symmetric prime-focus paraboloid; for a reflector's measured far field use *Gain & efficiency → Aperture efficiency* instead.
+
+**Coverage.** Over the **coverage region** (Metric Settings): the lowest sample, the solid-angle-weighted mean of linear power, and the percentage of the region at or above the **gain threshold**, for the selected Component.
+
+**Metric Settings** (View panel) show only what the chosen metric or view uses: the reflector half-angle θ₀ (feed illumination), the aperture diameter D (aperture efficiency), the pointing target (pointing error), the XPD contour level, the main-beam cone, the coverage region (a *cone* of a half-angle about a direction; a *θ/φ box*, where φ from > φ to wraps through 0°; or a *u-v polygon* of vertices in sine space, front hemisphere) and the gain threshold. A region, a contour and a cone are resolved to the angular grid. The settings are saved with the view settings and with a session.
 
 Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Masks and markers are each set against θ or frequency (see Markers and Specification Masks), and cursors read the frequency in the chosen unit on the frequency formats.
 
@@ -805,7 +821,7 @@ The **Projection** combo (Plot group, 2D Map only) chooses how the sphere is dra
 | **u-v (sine space)** | u = sin θ cos φ, v = sin θ sin φ; the front hemisphere (θ < 90°) |
 | **Az/El** | Azimuth over elevation: el = asin(sin θ sin φ), az = atan2(sin θ cos φ, cos θ); boresight at the centre and φ = 0 along azimuth |
 
-The Cartesian projections are resampled from the pattern grid (linear interpolation; nearest-neighbour for phase, which wraps). **Contours at** draws contour lines: for gain they are dB below the map's peak (e.g. `-3, -10`), otherwise values. **Region outline** draws the coverage region from Metric Settings as a white dashed line, to check a region before reading its statistics. Each projection keeps its own axis limits. The statistic map (Statistics) works in every projection.
+The u-v and Az/El projections are resampled from the pattern grid (linear interpolation; nearest-neighbour for phase, which wraps) over the part of the projection the data covers, so a pattern measured to a few degrees fills the map. When you zoom or pan (toolbar or Axes limits), the map is resampled over the new window a moment later, so a narrow beam, such as a large reflector's fraction of a degree, stays sharp at any zoom instead of turning into enlarged pixels; Home or Reset Scale goes back to the whole map. The polar and θ-φ projections draw the samples themselves. **Contours at** draws contour lines: for gain they are dB below the map's peak (e.g. `-3, -10`), otherwise values. **Region outline** draws the coverage region from Metric Settings as a white dashed line, to check a region before reading its statistics. Each projection keeps its own axis limits. The statistic map (Statistics) works in every projection.
 
 ### Specification Masks
 

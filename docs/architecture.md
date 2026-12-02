@@ -292,8 +292,13 @@ The plotting functions serve every axis: `plot_pattern_cut`,
 `plot_amplitude_phase` and `plot_small_multiples` take `x_axis` and
 `theta`; against frequency they read through `plotting.frequency_response()`.
 Whole-pattern metrics (`plot_layouts.pattern_metric`) and the coverage
-curve (`plot_coverage_ccdf`) call FarFieldSpherical's efficiency and
-coverage modules.
+curve (`plot_coverage_ccdf`) call FarFieldSpherical's efficiency, beam and
+coverage modules. `plot_layouts.METRIC_CATEGORIES` groups the metrics by
+purpose (title, one-line purpose, metrics); the View panel's Category and
+Metric selectors and its purpose note come from it, and
+`ViewPanel._update_visibility()` shows the Metric Settings rows each metric
+uses (`AnalysisSettings.show_parts`). A metric between patterns
+(`pattern_squint`) is drawn by `plot_metric_sweep` from the comparison set.
 
 ---
 
@@ -321,6 +326,11 @@ style, markers and cursors, then draws once.
 - **Errors.** A failed request shows the banner and emits
   `error_occurred`; if the same pattern drew before, the last good request
   (`_last_good`) is redrawn.
+- **Resampled maps.** For the u-v and az/el projections, `update_plot`
+  watches the axes' limits after drawing; a zoom or pan starts a short
+  timer, and `resample_map_to_view()` redraws the map resampled over the
+  visible window (plus a margin), remembered per limits key until Reset
+  Scale or another pattern.
 - **Readouts** (`MarkerReadout`, `ReadoutPanel`) sit under the canvas
   unless `detach_readouts()` moves them (the main window puts them in the
   Readout dock).

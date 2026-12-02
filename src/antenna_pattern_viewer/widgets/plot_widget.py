@@ -83,6 +83,11 @@ class PlotWidget(QWidget):
         # The last plot request that drew, redrawn when a new one fails
         self._last_good = None
         self._restoring = False
+        # Resampled maps (u-v, az/el): the window each one was zoomed to, by
+        # limits key, and the limits the map on screen was drawn for
+        self._map_zoom = {}
+        self._map_drawn = None
+        self._map_rendering = False
         self.current_pattern_name = None
         self.marker_config = MarkerConfig()
         self.markers_dialog = None
@@ -312,6 +317,57 @@ class PlotWidget(QWidget):
         if self.current_pattern is not None:
             self.replot_current_data(preserve_limits=False)
 
+    # ------------------------------------------------------- resampled maps
+    def _resampled_map_axes(self):
+        """The axes of a u-v or az/el map on screen, else None."""
+        view = get_view(self.current_plot_format)
+        if view.layout != '2d_polar' or not self._data_axes:
+            return None
+        if self._projection(self.current_plot_format, self.current_options) \
+                not in self.RESAMPLED_PROJECTIONS:
+            return None
+        return self._data_axes[0]
+
+    def _watch_map_limits(self):
+        """After drawing a resampled map, re-resample it when it is zoomed or panned."""
+        ax = self._resampled_map_axes()
+        if ax is None:
+            self._map_drawn = None
+            return
+        self._map_drawn = (tuple(ax.get_xlim()), tuple(ax.get_ylim()))
+        ax.callbacks.connect('xlim_changed', self._on_map_limits_changed)
+        ax.callbacks.connect('ylim_changed', self._on_map_limits_changed)
+
+    def _on_map_limits_changed(self, _ax):
+        if self._map_rendering:
+            return
+        if not hasattr(self, '_map_timer'):
+            from PyQt6.QtCore import QTimer
+            self._map_timer = QTimer(self)
+            self._map_timer.setSingleShot(True)
+            self._map_timer.setInterval(250)
+            self._map_timer.timeout.connect(self.resample_map_to_view)
+        self._map_timer.start()
+
+    def resample_map_to_view(self):
+        """
+        Resample a u-v or az/el map over the window on screen (with a margin
+        for small pans), so zooming in on a narrow beam shows it at full
+        resolution rather than as enlarged pixels.
+        """
+        ax = self._resampled_map_axes()
+        if ax is None or self._map_drawn is None:
+            return
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        (dx0, dx1), (dy0, dy1) = self._map_drawn
+        span = max(abs(x1 - x0), abs(y1 - y0), 1e-12)
+        if max(abs(x0 - dx0), abs(x1 - dx1), abs(y0 - dy0), abs(y1 - dy1)) < 0.01 * span:
+            return                      # already drawn for this window
+        mx, my = 0.1 * (x1 - x0), 0.1 * (y1 - y0)
+        self._map_zoom[self.current_limits_key] = (min(x0, x1) - abs(mx), max(x0, x1) + abs(mx),
+                                                   min(y0, y1) - abs(my), max(y0, y1) + abs(my))
+        self.replot_current_data(preserve_limits=True)
+
     def detach_readouts(self) -> QWidget:
         """
         Take the readouts out from under the canvas and return them, for a
@@ -421,6 +477,22 @@ class PlotWidget(QWidget):
                 coverage_region, coverage_threshold (metrics and coverage),
                 map_projection, contours, contour_levels, show_region (2D map)
         """
+        call = {k: v for k, v in locals().items() if k != 'self'}
+        self._map_rendering = True
+        try:
+            self._update_plot(**call)
+        finally:
+            self._map_rendering = False
+        self._watch_map_limits()
+
+    def _update_plot(self, pattern, frequencies, phi_angles, value_type,
+                    show_cross_pol, unwrap_phase, plot_format, component,
+                    statistics_enabled=False, show_range=True,
+                    statistic_type='mean', percentile_range=(25, 75),
+                    preserve_limits=True, pattern_key=None, sweep_metric='peak_gain',
+                    pattern_name=None, theta_angles=None, options=None
+    ):
+        """update_plot's body; the wrapper lets resampled maps watch their limits."""
         call = {k: v for k, v in locals().items() if k != 'self'}
         import numpy as np
         from ..plotting import plot_pattern_cut, plot_pattern_2d_polar, plot_pattern_statistics
@@ -837,10 +909,15 @@ class PlotWidget(QWidget):
             return self._projection(plot_format, options) == 'polar'
         return view.polar
 
+    RESAMPLED_PROJECTIONS = ('uv', 'azel')
+
     def _map_kwargs(self, options) -> dict:
-        """The 2D map's projection, contour and region arguments from the options."""
+        """The 2D map's projection, contour, region and resampling-window arguments."""
         options = options or {}
         kwargs = {'projection': options.get('map_projection') or 'polar'}
+        zoom = self._map_zoom.get(self.current_limits_key)
+        if kwargs['projection'] in self.RESAMPLED_PROJECTIONS and zoom is not None:
+            kwargs['map_extent'] = zoom
         if options.get('contours'):
             kwargs['contour_levels'] = list(options.get('contour_levels') or [-3.0, -10.0])
         if options.get('show_region'):
@@ -983,6 +1060,7 @@ class PlotWidget(QWidget):
     def reset_scale(self):
         """Reset axis limits to auto-scale."""
         plot_type = self.current_limits_key
+        self._map_zoom.pop(plot_type, None)
         self.current_matplotlib_limits[plot_type] = {'xlim': None, 'ylim': None, 'zlim': None}
         self.clear_axis_limits(plot_type)
         self.replot_current_data(preserve_limits=False)
@@ -1401,6 +1479,7 @@ class PlotWidget(QWidget):
 
     def clear_saved_limits(self):
         """Forget the remembered axis limits so the next plot auto-scales."""
+        self._map_zoom = {}
         for key in self.current_matplotlib_limits:
             for axis in self.current_matplotlib_limits[key]:
                 self.current_matplotlib_limits[key][axis] = None

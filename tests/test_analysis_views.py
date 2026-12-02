@@ -265,11 +265,11 @@ class TestPanel:
     def test_settings_follow_the_view(self, panel):
         settings = panel.analysis_settings
         panel.set_plot_format('sweep')
-        panel.sweep_metric_combo.setCurrentIndex(panel.sweep_metric_combo.findData('aperture_efficiency'))
+        panel.set_sweep_metric('aperture_efficiency')
         assert settings.feed_row.isVisibleTo(panel) and not settings.region_box.isVisibleTo(panel)
-        panel.sweep_metric_combo.setCurrentIndex(panel.sweep_metric_combo.findData('coverage_fraction'))
+        panel.set_sweep_metric('coverage_fraction')
         assert settings.region_box.isVisibleTo(panel) and settings.threshold_row.isVisibleTo(panel)
-        panel.sweep_metric_combo.setCurrentIndex(panel.sweep_metric_combo.findData('hpbw'))
+        panel.set_sweep_metric('hpbw')
         assert not settings.isVisibleTo(panel)
         panel.set_plot_format('coverage_ccdf')
         assert panel.get_x_axis() == 'gain'
@@ -280,11 +280,22 @@ class TestPanel:
         panel.show_region_check.setChecked(True)
         assert settings.region_box.isVisibleTo(panel)
 
-    def test_metric_headings_cannot_be_chosen(self, panel):
-        combo = panel.sweep_metric_combo
-        assert combo.itemData(0) is None
-        assert not combo.model().item(0).isEnabled()
+    def test_metric_categories_say_what_they_are_for(self, panel):
+        from antenna_pattern_viewer.plot_layouts import METRIC_CATEGORIES
+
+        panel.set_plot_format('sweep')
+        cats = [panel.metric_category_combo.itemData(i)
+                for i in range(panel.metric_category_combo.count())]
+        assert cats == list(METRIC_CATEGORIES)
         assert panel.get_sweep_metric() == 'peak_gain'
+        panel.set_sweep_metric('taper_efficiency')
+        assert panel.metric_category_combo.currentData() == 'feed'
+        assert "Not for a reflector's far field" in panel.metric_purpose.text()
+        keys = [panel.sweep_metric_combo.itemData(i) for i in range(panel.sweep_metric_combo.count())]
+        assert 'directivity' not in keys and 'taper_efficiency' in keys
+        panel.metric_category_combo.setCurrentIndex(cats.index('gain'))
+        assert panel.get_sweep_metric() == 'directivity'
+        assert panel.get_current_parameters()['sweep_metric'] == 'directivity'
 
     def test_parameters_round_trip(self, panel):
         region = {'kind': 'uv_polygon', 'vertices': [[0.0, 0.0], [0.2, 0.0], [0.0, 0.2]]}

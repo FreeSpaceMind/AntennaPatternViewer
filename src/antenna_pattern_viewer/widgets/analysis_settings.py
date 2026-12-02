@@ -1,10 +1,18 @@
 """
-Metric settings in the View panel: the reflector half-angle for the feed
-efficiencies, and the coverage region and gain threshold for the coverage
-metrics, the coverage distribution and the region outline on the 2D map.
+Metric settings in the View panel, each shown only when the chosen metric
+or view uses it:
 
-The View panel shows only the parts the current view uses. Values travel
-as the view parameters 'reflector_half_angle', 'coverage_region' (a
+- reflector half-angle θ₀ (feed illumination metrics),
+- reflector diameter D (aperture efficiency of a reflector's pattern),
+- target direction (pointing error),
+- contour level (worst XPD within the contour),
+- main-beam cone: the first null, or a fixed half-angle (main-beam efficiency),
+- coverage region and gain threshold (coverage metrics, the coverage
+  distribution, the region outline on the 2D map).
+
+Values travel as view parameters: 'reflector_half_angle',
+'reflector_diameter', 'target_theta', 'target_phi', 'xpd_contour_db',
+'main_beam_half_angle' (0 = first null), 'coverage_region' (a
 farfield_spherical region dict) and 'coverage_threshold'.
 """
 from __future__ import annotations
@@ -56,13 +64,68 @@ class AnalysisSettings(QGroupBox):
         self.feed_row = QWidget()
         feed = QHBoxLayout(self.feed_row)
         feed.setContentsMargins(0, 0, 0, 0)
-        feed.addWidget(QLabel("Reflector half-angle θ₀:"))
+        feed.addWidget(QLabel("Reflector half-angle θ₀ (seen from the feed):"))
         self.half_angle = _spin(1.0, 179.0, 60.0)
         self.half_angle.setToolTip("Half the angle the reflector rim subtends at the focus; "
                                    "the feed's boresight (θ = 0) points at the vertex")
         feed.addWidget(self.half_angle)
         feed.addStretch()
         layout.addWidget(self.feed_row)
+
+        # Reflector diameter (aperture efficiency)
+        self.diameter_row = QWidget()
+        row = QHBoxLayout(self.diameter_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Aperture diameter D:"))
+        self.diameter = _spin(0.001, 1000.0, 1.0, suffix=' m', step=0.1, decimals=3)
+        self.diameter.setToolTip("The projected aperture diameter, for G / (πD/λ)²")
+        row.addWidget(self.diameter)
+        row.addStretch()
+        layout.addWidget(self.diameter_row)
+
+        # Target direction (pointing error)
+        self.target_row = QWidget()
+        row = QHBoxLayout(self.target_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Pointing target θ:"))
+        self.target_theta = _spin(0.0, 180.0, 0.0, decimals=3, step=0.1)
+        row.addWidget(self.target_theta)
+        row.addWidget(QLabel("φ:"))
+        self.target_phi = _spin(-360.0, 360.0, 0.0, decimals=3, step=1.0)
+        row.addWidget(self.target_phi)
+        row.addStretch()
+        self.target_row.setToolTip("The direction the beam should point")
+        layout.addWidget(self.target_row)
+
+        # Contour level (XPD within the contour)
+        self.contour_row = QWidget()
+        row = QHBoxLayout(self.contour_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("XPD contour: within"))
+        self.contour_level = _spin(0.1, 20.0, 1.0, suffix=' dB', step=0.5)
+        self.contour_level.setToolTip("The region where the co-polar gain is within this of its "
+                                      "peak (−1 dB and −3 dB contours are common)")
+        row.addWidget(self.contour_level)
+        row.addWidget(QLabel("of the co-pol peak"))
+        row.addStretch()
+        layout.addWidget(self.contour_row)
+
+        # Main-beam cone
+        self.cone_row = QWidget()
+        row = QHBoxLayout(self.cone_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel("Main-beam cone:"))
+        self.cone_mode = QComboBox()
+        self.cone_mode.addItem("First null", 'first_null')
+        self.cone_mode.addItem("Half-angle", 'fixed')
+        self.cone_mode.setToolTip("About the beam axis: out to the first null of the "
+                                  "azimuthally averaged pattern, or to a fixed half-angle")
+        row.addWidget(self.cone_mode)
+        self.cone_angle = _spin(0.01, 180.0, 1.0, decimals=3, step=0.1)
+        self.cone_angle.setEnabled(False)
+        row.addWidget(self.cone_angle)
+        row.addStretch()
+        layout.addWidget(self.cone_row)
 
         # Coverage region
         self.region_box = QWidget()
@@ -132,19 +195,26 @@ class AnalysisSettings(QGroupBox):
         layout.addWidget(self.message)
 
         self.region_type.currentIndexChanged.connect(self._type_changed)
+        self.cone_mode.currentIndexChanged.connect(self._cone_mode_changed)
         for spin in (self.half_angle, self.cone_theta, self.cone_phi, self.cone_half,
                      self.box_theta_min, self.box_theta_max, self.box_phi_min, self.box_phi_max,
-                     self.threshold):
+                     self.threshold, self.diameter, self.target_theta, self.target_phi,
+                     self.contour_level, self.cone_angle):
             spin.valueChanged.connect(self.changed.emit)
         self.vertices_edit.editingFinished.connect(self._vertices_changed)
         self._last_vertices = parse_vertices(self.vertices_edit.text())
 
     # ----------------------------------------------------------------- parts
-    def show_parts(self, feed: bool, region: bool, threshold: bool):
-        self.feed_row.setVisible(feed)
-        self.region_box.setVisible(region)
-        self.threshold_row.setVisible(threshold)
-        self.setVisible(feed or region or threshold)
+    def show_parts(self, feed: bool = False, region: bool = False, threshold: bool = False,
+                   diameter: bool = False, target: bool = False, contour: bool = False,
+                   cone: bool = False):
+        """Show only the settings the current metric or view uses (hide the group if none)."""
+        parts = {self.feed_row: feed, self.region_box: region, self.threshold_row: threshold,
+                 self.diameter_row: diameter, self.target_row: target,
+                 self.contour_row: contour, self.cone_row: cone}
+        for widget, shown in parts.items():
+            widget.setVisible(bool(shown))
+        self.setVisible(any(parts.values()))
 
     # ----------------------------------------------------------------- values
     def region(self) -> Dict:
@@ -161,13 +231,21 @@ class AnalysisSettings(QGroupBox):
     def values(self) -> Dict:
         return {'reflector_half_angle': self.half_angle.value(),
                 'coverage_region': self.region(),
-                'coverage_threshold': self.threshold.value()}
+                'coverage_threshold': self.threshold.value(),
+                'reflector_diameter': self.diameter.value(),
+                'target_theta': self.target_theta.value(),
+                'target_phi': self.target_phi.value(),
+                'xpd_contour_db': self.contour_level.value(),
+                'main_beam_half_angle': (self.cone_angle.value()
+                                         if self.cone_mode.currentData() == 'fixed' else 0.0)}
 
     def set_values(self, params: Dict):
         """Restore from values(); missing keys are left as they are. Emits nothing."""
         widgets = [self.half_angle, self.region_type, self.cone_theta, self.cone_phi,
                    self.cone_half, self.box_theta_min, self.box_theta_max, self.box_phi_min,
-                   self.box_phi_max, self.threshold, self.vertices_edit]
+                   self.box_phi_max, self.threshold, self.vertices_edit, self.diameter,
+                   self.target_theta, self.target_phi, self.contour_level, self.cone_mode,
+                   self.cone_angle]
         for w in widgets:
             w.blockSignals(True)
         try:
@@ -175,6 +253,18 @@ class AnalysisSettings(QGroupBox):
                 self.half_angle.setValue(float(params['reflector_half_angle']))
             if params.get('coverage_threshold') is not None:
                 self.threshold.setValue(float(params['coverage_threshold']))
+            for key, spin in (('reflector_diameter', self.diameter),
+                              ('target_theta', self.target_theta),
+                              ('target_phi', self.target_phi),
+                              ('xpd_contour_db', self.contour_level)):
+                if params.get(key) is not None:
+                    spin.setValue(float(params[key]))
+            if params.get('main_beam_half_angle') is not None:
+                cone = float(params['main_beam_half_angle'])
+                self.cone_mode.setCurrentIndex(1 if cone > 0 else 0)
+                self.cone_angle.setEnabled(cone > 0)
+                if cone > 0:
+                    self.cone_angle.setValue(cone)
             region = params.get('coverage_region')
             if region:
                 kind = region.get('kind', 'cone')
@@ -197,6 +287,10 @@ class AnalysisSettings(QGroupBox):
                 w.blockSignals(False)
 
     # ----------------------------------------------------------------- slots
+    def _cone_mode_changed(self, _index):
+        self.cone_angle.setEnabled(self.cone_mode.currentData() == 'fixed')
+        self.changed.emit()
+
     def _type_changed(self, index):
         self.region_stack.setCurrentIndex(index)
         self.changed.emit()
