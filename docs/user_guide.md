@@ -515,7 +515,7 @@ After a successful calculation, the results text area shows:
 | **Frequency** | The frequency at which coefficients were computed (in GHz) |
 | **MMAX, NMAX** | The mode indices used |
 | **Total coefficients** | Number of $Q_1$ + $Q_2$ coefficients |
-| **Total power** | $P_\text{total} = \sum_{n,m} \left( |Q_1^{nm}|^2 + |Q_2^{nm}|^2 \right)$ |
+| **Total power** | $P_\text{total} = \sum_{n,m} \left( \|Q_1^{nm}\|^2 + \|Q_2^{nm}\|^2 \right)$ |
 
 #### Power Per Mode Plot
 
@@ -628,7 +628,7 @@ The Export Panel saves the current pattern to various file formats.
 | **File Type** | `NPZ`, `CUT`, `FFD`, `SPH`, `CSV`, `PKL` | Output format (see table below) |
 | **Frequency** | `All frequencies` / `Selected only` | Export all frequency points or only the frequencies selected in the View panel |
 | **Processing** | `With processing` / `Raw data` | Export the processed pattern (with all enabled transforms applied) or the original unmodified data |
-| **Export...** button | Opens a save dialog to choose the output file path |
+| **Export...** button | — | Opens a save dialog to choose the output file path |
 
 ### File Formats
 

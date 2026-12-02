@@ -323,3 +323,56 @@ class TestMainWindow:
         assert '\n' in sidebar.buttons[1].text() and sidebar.width() == 66
         sidebar.set_labels_visible(False)
         assert '\n' not in sidebar.buttons[1].text() and sidebar.width() == 48
+
+
+# ------------------------------------------------------------- help renderer
+
+class TestHelpTables:
+    def render(self, md):
+        from antenna_pattern_viewer.help.markdown_renderer import render_markdown_to_html
+        return render_markdown_to_html(md)
+
+    def test_escaped_bar_stays_in_its_cell(self):
+        html = self.render("| a | b |\n|---|---|\n| **\\|A / B\\|** | ratio |\n")
+        assert '<td><strong>|A / B|</strong></td>' in html
+        assert html.count('<td>') == 2
+
+    def test_a_paragraph_with_bars_is_not_a_table(self):
+        html = self.render("The power is $|E|^2$ here.\n")
+        assert '<table>' not in html and '|E|' in html
+
+    def test_short_rows_are_padded(self):
+        html = self.render("| a | b | c |\n|---|---|---|\n| x | y |\n")
+        assert html.count('<td>') == 3
+
+
+def test_every_doc_table_is_rectangular():
+    """Each table row in both packages' docs has its header's cell count."""
+    from pathlib import Path
+    from antenna_pattern_viewer.help.markdown_renderer import MarkdownRenderer
+
+    root = Path(__file__).resolve().parents[1]
+    docs = list((root / 'docs').glob('*.md'))
+    library = root.parent / 'FarFieldSpherical' / 'docs'
+    docs += list(library.glob('*.md')) if library.exists() else []
+    bad = []
+    for path in docs:
+        lines = path.read_text(encoding='utf-8').splitlines()
+        width = None
+        in_code = False
+        for number, line in enumerate(lines, 1):
+            stripped = line.strip()
+            if stripped.startswith('```'):
+                in_code = not in_code
+                continue
+            if in_code or not stripped.startswith('|'):
+                width = None
+                continue
+            if MarkdownRenderer._is_table_rule(stripped):
+                continue
+            cells = len(MarkdownRenderer._split_row(stripped))
+            if width is None:
+                width = cells
+            elif cells != width:
+                bad.append(f"{path.name}:{number}")
+    assert bad == []

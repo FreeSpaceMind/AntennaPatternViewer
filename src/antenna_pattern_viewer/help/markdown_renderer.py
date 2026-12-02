@@ -281,20 +281,23 @@ class MarkdownRenderer:
                 i += 1
                 continue
 
-            # Handle tables
-            if '|' in line and not line.strip().startswith('|--'):
+            # Handle tables. A table row starts with '|' (a paragraph that
+            # merely contains one, such as |E|, is not a table), and '\|'
+            # is a literal bar inside a cell.
+            stripped = line.strip()
+            if stripped.startswith('|') and not self._is_table_rule(stripped):
                 if not in_table:
                     in_table = True
                     table_rows = []
-                cells = [c.strip() for c in line.split('|')[1:-1]]
+                cells = self._split_row(stripped)
                 if cells:
                     table_rows.append(cells)
                 i += 1
                 continue
-            elif in_table and (line.strip().startswith('|--') or line.strip().startswith('| --')):
+            elif in_table and self._is_table_rule(stripped):
                 i += 1
                 continue
-            elif in_table and '|' not in line:
+            elif in_table:
                 html_lines.append(self._render_table(table_rows))
                 in_table = False
                 table_rows = []
@@ -382,6 +385,24 @@ class MarkdownRenderer:
         if in_list and list_type:
             html_lines.append(f'</{list_type}>')
 
+    @staticmethod
+    def _is_table_rule(stripped: str) -> bool:
+        """The separator under a table header: |---|:--:|..."""
+        return (stripped.startswith('|') and set(stripped) <= set('|-: ')
+                and '-' in stripped)
+
+    @staticmethod
+    def _split_row(stripped: str) -> list:
+        """Cells of a table row, honouring escaped bars (\\|)."""
+        placeholder = '\x00'
+        row = stripped.replace('\\|', placeholder)
+        parts = row.split('|')
+        if parts and parts[0].strip() == '':
+            parts = parts[1:]
+        if parts and parts[-1].strip() == '':
+            parts = parts[:-1]
+        return [c.strip().replace(placeholder, '|') for c in parts]
+
     def _render_table(self, rows: list) -> str:
         """Render a markdown table to HTML."""
         if not rows:
@@ -398,9 +419,10 @@ class MarkdownRenderer:
         # Remaining rows are body
         if len(rows) > 1:
             html.append('<tbody>')
+            width = len(rows[0])
             for row in rows[1:]:
                 html.append('<tr>')
-                for cell in row:
+                for cell in list(row) + [''] * (width - len(row)):     # short rows padded
                     html.append(f'<td>{self._inline_format(cell)}</td>')
                 html.append('</tr>')
             html.append('</tbody>')
