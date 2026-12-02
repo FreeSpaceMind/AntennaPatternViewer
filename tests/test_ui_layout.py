@@ -197,7 +197,7 @@ class TestPlotToolbar:
         out = tmp_path / 'm.csv'
         monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(out), ''))
         widget.export_marker_readings()
-        assert out.read_text().startswith('Marker,Trace,Reading')
+        assert out.read_text(encoding='utf-8').startswith('Marker,Trace,Reading')
 
     def test_a_failed_plot_keeps_the_previous_one(self, widget):
         p = make_pattern(freqs=np.array([10e9]))
@@ -376,3 +376,18 @@ def test_every_doc_table_is_rectangular():
             elif cells != width:
                 bad.append(f"{path.name}:{number}")
     assert bad == []
+
+
+def test_plot_data_export_is_utf8(qapp, tmp_path, monkeypatch):
+    """The CSV headers carry θ and φ, which Windows' default code page cannot encode."""
+    from PyQt6.QtWidgets import QFileDialog
+    from antenna_pattern_viewer.widgets.plot_widget import PlotWidget
+
+    widget = PlotWidget()
+    widget.update_plot(pattern=make_pattern(), frequencies=[8e9], phi_angles=[0.0],
+                       value_type='gain', show_cross_pol=False, unwrap_phase=True,
+                       plot_format='1d_cut', component='e_co')
+    out = tmp_path / 'data.csv'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(out), ''))
+    widget.export_plotted_data()
+    assert 'φ=0.0°' in out.read_text(encoding='utf-8')

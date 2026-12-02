@@ -223,7 +223,7 @@ class TestFrequencyMasks:
 
         mask = SpecMask(name='band', axis='frequency', points=[(9e9, 3.0), (11e9, 4.0)])
         write_mask_csv(mask, tmp_path / 'm.csv', unit='GHz')
-        text = (tmp_path / 'm.csv').read_text()
+        text = (tmp_path / 'm.csv').read_text(encoding='utf-8')
         assert text.startswith('frequency_ghz') and '9.0,3.0' in text
         again = read_mask_csv(tmp_path / 'm.csv', axis='frequency', unit='MHz')   # header wins
         assert again.points == mask.points and again.axis == 'frequency'

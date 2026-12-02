@@ -1051,7 +1051,8 @@ class PlotWidget(QWidget):
         # Traces can differ in length (a comparison of patterns sampled
         # differently), so each one carries its own x column.
         try:
-            with open(file_path, 'w', newline='') as handle:
+            # UTF-8: the headers carry θ, φ and units Windows' code page cannot encode
+            with open(file_path, 'w', newline='', encoding='utf-8') as handle:
                 writer = csv.writer(handle)
                 header = []
                 for label, _x, _y in traces:

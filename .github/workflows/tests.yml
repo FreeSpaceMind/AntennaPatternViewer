@@ -4,50 +4,63 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Headless: Qt draws offscreen and matplotlib uses Agg on every OS
+  QT_QPA_PLATFORM: offscreen
+  MPLBACKEND: Agg
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-
+    name: ${{ matrix.os }}, Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
-
-    env:
-      # The suite is headless: no display server is available on the runner.
-      QT_QPA_PLATFORM: offscreen
-      MPLBACKEND: Agg
-
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.13"]   # oldest and newest supported
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
-      - name: Install Qt runtime libraries
+      - name: Qt system libraries
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 \
-            libglib2.0-0 libxcb-cursor0
+            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libfontconfig1 libglib2.0-0 libxcb-cursor0
 
-      - name: Install FarFieldSpherical from source
-        # The viewer tracks the library closely, so CI builds against its
-        # default branch rather than the last release on PyPI.
+      # The viewer tracks the library closely: build against the library
+      # branch of the same name when there is one (a change spanning both
+      # repositories), otherwise its main branch.
+      - name: FarFieldSpherical
+        shell: bash
         run: |
-          pip install "git+https://github.com/FreeSpaceMind/FarFieldSpherical.git"
+          repo=https://github.com/FreeSpaceMind/FarFieldSpherical.git
+          ref="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          git ls-remote --exit-code --heads "$repo" "$ref" > /dev/null || ref=main
+          echo "Installing FarFieldSpherical from $ref"
+          python -m pip install "git+$repo@$ref"
 
-      - name: Install package and dependencies
-        run: pip install -e ".[dev]"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest
 
-      - name: Run tests
-        run: python -m pytest tests/ -v --tb=short
-
-      - name: Lint for errors and undefined names
-        run: |
-          pip install flake8
-          python -m flake8 src/ tests/ --select=E9,F63,F7,F82,F821 --show-source
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install flake8
+      # Errors only: syntax errors and undefined names
+      - run: python -m flake8 src tests --select=E9,F63,F7,F82 --show-source
