@@ -10,7 +10,7 @@ A PyQt6-based GUI application for visualizing and analyzing antenna far-field pa
 
 - **Dockable Interface**: All panels can be moved, resized, floated, or hidden
 - **Multiple File Formats**: Support for GRASP .cut, NSI .ffd, TICRA .sph, ATAMS, and NPZ files
-- **Interactive Visualization**: 1D cuts, 2D polar maps, true polar cuts, amplitude-over-phase panels, small multiples (one panel per frequency) and frequency sweeps of pattern metrics, with zoom, pan and export. Any of the line formats can be drawn against frequency instead of theta: gain, phase or axial ratio in chosen (θ, φ) directions, with comparison, statistics and processing
+- **Interactive Visualization**: 1D cuts, 2D polar maps, true polar cuts, amplitude-over-phase panels, small multiples (one panel per frequency) and frequency sweeps of pattern metrics, with zoom, pan and export. Any of the line formats can be drawn against frequency instead of theta: gain, phase or axial ratio in chosen (θ, φ) directions, with comparison, statistics and processing. Whole-pattern metrics against frequency (directivity, radiation efficiency, reflector feed efficiencies, coverage statistics), a coverage distribution, group delay, u-v / az-el / θ-φ maps with contours, and specification masks against angle or frequency
 - **Plot Control**: a floating Plot Style dialog (titles, labels, fonts, ticks, legend, grid, line styles, per-trace overrides, presets, JSON styles), pattern markers (peak, half-power beamwidth, first sidelobe), hover and delta cursors, specification masks from CSV or typed points with violation reporting, and a figure export dialog with vector formats
 - **Pattern Processing**: 
   - Phase center translation

@@ -10,7 +10,7 @@ the panel shows the Frequency list or the Theta list accordingly.
 """
 import numpy as np
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox,
+    QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLineEdit,
     QListWidget, QComboBox, QCheckBox, QLabel,
     QAbstractItemView, QPushButton, QDoubleSpinBox,
     QScrollArea, QSizePolicy
@@ -20,6 +20,7 @@ from PyQt6.QtCore import pyqtSignal, Qt
 from ..plot_views import (DEFAULT_VIEW, X_AXES, get_view, view_for, views_for_axis)
 
 STATISTICS_HINTS = {
+    'gain': "The coverage distribution is itself a statistic over the region.",
     'theta': "Across the selected φ cuts at the first selected frequency "
              "(across frequencies when a single cut is selected).",
     '2d_polar': "Across the selected frequencies, at every θ, φ. Percentile and std "
@@ -103,6 +104,7 @@ class ViewPanel(QWidget):
 
         # === PHI ANGLE SELECTION ===
         phi_group = QGroupBox("Phi Angle Selection")
+        self.phi_group = phi_group
         phi_layout = QVBoxLayout(phi_group)
 
         self.phi_list = QListWidget()
@@ -148,7 +150,10 @@ class ViewPanel(QWidget):
         row1.addWidget(self.plot_format_combo)
         row1.addWidget(QLabel("Value:"))
         self.value_type_combo = QComboBox()
-        self.value_type_combo.addItems(["Gain", "Phase", "Axial Ratio"])
+        self.value_type_combo.addItems(["Gain", "Phase", "Axial Ratio", "Group Delay"])
+        self.value_type_combo.setItemData(3, "−dφ/dω from the phase across all frequencies, in ns. "
+                                             "Needs two or more frequencies",
+                                          Qt.ItemDataRole.ToolTipRole)
         self.value_type_combo.currentTextChanged.connect(self.parameters_changed.emit)
         row1.addWidget(self.value_type_combo)
         plot_layout.addLayout(row1)
@@ -177,22 +182,68 @@ class ViewPanel(QWidget):
         row3.addStretch()
         plot_layout.addLayout(row3)
 
-        # Sweep metric, shown only for the Frequency Sweep format
+        # Metric, shown only for the Metrics format: per-cut metrics (one
+        # trace per phi cut) and whole-pattern metrics, under headings
         self.sweep_row = QWidget()
         row4 = QHBoxLayout(self.sweep_row)
         row4.setContentsMargins(0, 0, 0, 0)
-        row4.addWidget(QLabel("Sweep metric:"))
+        row4.addWidget(QLabel("Metric:"))
         self.sweep_metric_combo = QComboBox()
-        from ..plot_layouts import SWEEP_METRICS
-        for key, label in SWEEP_METRICS.items():
-            self.sweep_metric_combo.addItem(label, key)
-        self.sweep_metric_combo.currentIndexChanged.connect(self.parameters_changed.emit)
+        from ..plot_layouts import PATTERN_METRICS, SWEEP_METRICS
+        for heading, metrics in (("Per φ cut", SWEEP_METRICS), ("Whole pattern", PATTERN_METRICS)):
+            self.sweep_metric_combo.addItem(f"— {heading} —", None)
+            item = self.sweep_metric_combo.model().item(self.sweep_metric_combo.count() - 1)
+            item.setEnabled(False)
+            for key, label in metrics.items():
+                self.sweep_metric_combo.addItem(label, key)
+        self.sweep_metric_combo.setCurrentIndex(1)
+        self.sweep_metric_combo.currentIndexChanged.connect(self.on_sweep_metric_changed)
         row4.addWidget(self.sweep_metric_combo)
         row4.addStretch()
         self.sweep_row.setVisible(False)
         plot_layout.addWidget(self.sweep_row)
 
+        # 2D map options: projection, contour lines, the coverage region outline
+        from farfield_spherical import PROJECTIONS
+        self.map_row = QWidget()
+        map_layout = QVBoxLayout(self.map_row)
+        map_layout.setContentsMargins(0, 0, 0, 0)
+        proj_row = QHBoxLayout()
+        proj_row.addWidget(QLabel("Projection:"))
+        self.projection_combo = QComboBox()
+        for key, label in PROJECTIONS.items():
+            self.projection_combo.addItem(label, key)
+        self.projection_combo.setToolTip("u-v shows the front hemisphere; Az/El is azimuth over "
+                                         "elevation with φ = 0 along azimuth")
+        self.projection_combo.currentIndexChanged.connect(self.parameters_changed.emit)
+        proj_row.addWidget(self.projection_combo)
+        proj_row.addStretch()
+        map_layout.addLayout(proj_row)
+        contour_row = QHBoxLayout()
+        self.contours_check = QCheckBox("Contours at")
+        self.contours_check.toggled.connect(self.parameters_changed.emit)
+        contour_row.addWidget(self.contours_check)
+        self.contour_levels_edit = QLineEdit("-3, -10")
+        self.contour_levels_edit.setToolTip("For gain: dB below the map's peak. Otherwise values")
+        self.contour_levels_edit.setMaximumWidth(110)
+        self.contour_levels_edit.editingFinished.connect(self.parameters_changed.emit)
+        contour_row.addWidget(self.contour_levels_edit)
+        self.show_region_check = QCheckBox("Region outline")
+        self.show_region_check.setToolTip("Outline the coverage region (Analysis Settings)")
+        self.show_region_check.toggled.connect(self.on_show_region_toggled)
+        contour_row.addWidget(self.show_region_check)
+        contour_row.addStretch()
+        map_layout.addLayout(contour_row)
+        self.map_row.setVisible(False)
+        plot_layout.addWidget(self.map_row)
+
         layout.addWidget(plot_group)
+
+        # === ANALYSIS SETTINGS (shown when the view uses them) ===
+        from .analysis_settings import AnalysisSettings
+        self.analysis_settings = AnalysisSettings()
+        self.analysis_settings.changed.connect(self.parameters_changed.emit)
+        layout.addWidget(self.analysis_settings)
 
         # === STATISTICS ===
         stats_group = QGroupBox("Statistics")
@@ -308,11 +359,22 @@ class ViewPanel(QWidget):
 
     def _update_visibility(self):
         """Show the selections and options that the current view uses."""
+        from ..plot_layouts import COVERAGE_METRICS, FEED_METRICS
+
         view = get_view(self.get_plot_format())
         against_frequency = view.x_axis == 'frequency'
         self.freq_group.setVisible(not against_frequency)
         self.theta_group.setVisible(against_frequency)
+        # The coverage distribution's directions come from the region
+        self.phi_group.setVisible(view.x_axis != 'gain')
         self.sweep_row.setVisible(view.layout == 'sweep')
+        self.map_row.setVisible(view.layout == '2d_polar')
+        metric = self.get_sweep_metric() if view.layout == 'sweep' else None
+        self.analysis_settings.show_parts(
+            feed=metric in FEED_METRICS,
+            region=(metric in COVERAGE_METRICS or view.layout == 'ccdf'
+                    or (view.layout == '2d_polar' and self.show_region_check.isChecked())),
+            threshold=metric == 'coverage_fraction')
         self.stats_group.setEnabled(view.statistics)
         self.statistics_hint.setText(STATISTICS_HINTS.get(view.layout,
                                                           STATISTICS_HINTS[view.x_axis]))
@@ -442,6 +504,11 @@ class ViewPanel(QWidget):
             'percentile_range': self.get_percentile_range(),
             'enable_comparison': self.enable_comparison.isChecked(),
             'sweep_metric': self.get_sweep_metric(),
+            **self.analysis_settings.values(),
+            'map_projection': self.projection_combo.currentData() or 'polar',
+            'contours': self.contours_check.isChecked(),
+            'contour_levels': self.get_contour_levels(),
+            'show_region': self.show_region_check.isChecked(),
         }
         return params
 
@@ -609,6 +676,23 @@ class ViewPanel(QWidget):
     def get_sweep_metric(self):
         return self.sweep_metric_combo.currentData() or 'peak_gain'
 
+    def on_sweep_metric_changed(self):
+        self._update_visibility()
+        self.parameters_changed.emit()
+
+    def on_show_region_toggled(self):
+        self._update_visibility()
+        self.parameters_changed.emit()
+
+    def get_contour_levels(self):
+        levels = []
+        for token in self.contour_levels_edit.text().replace(';', ',').split(','):
+            try:
+                levels.append(float(token))
+            except ValueError:
+                continue
+        return levels or [-3.0, -10.0]
+
     def apply_parameters(self, params: dict):
         """
         Restore the panel from a get_current_parameters() dictionary (a
@@ -621,14 +705,16 @@ class ViewPanel(QWidget):
                    self.component_combo, self.show_cross_pol, self.unwrap_phase,
                    self.enable_statistics, self.show_range, self.statistic_combo,
                    self.enable_comparison, self.sweep_metric_combo, self.frequency_list,
-                   self.phi_list, self.theta_list]
+                   self.phi_list, self.theta_list, self.projection_combo, self.contours_check,
+                   self.contour_levels_edit, self.show_region_check]
         for w in widgets:
             w.blockSignals(True)
         try:
             if 'plot_type' in params:
                 self.set_plot_format(params['plot_type'])
             if 'value_type' in params:
-                text = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'Axial Ratio'}.get(
+                text = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'Axial Ratio',
+                        'group_delay': 'Group Delay'}.get(
                     params['value_type'])
                 if text:
                     self.value_type_combo.setCurrentText(text)
@@ -652,6 +738,18 @@ class ViewPanel(QWidget):
                 index = self.sweep_metric_combo.findData(params['sweep_metric'])
                 if index >= 0:
                     self.sweep_metric_combo.setCurrentIndex(index)
+            self.analysis_settings.set_values(params)
+            if params.get('map_projection'):
+                index = self.projection_combo.findData(params['map_projection'])
+                if index >= 0:
+                    self.projection_combo.setCurrentIndex(index)
+            if 'contours' in params:
+                self.contours_check.setChecked(bool(params['contours']))
+            if params.get('contour_levels'):
+                self.contour_levels_edit.setText(
+                    ", ".join(f"{float(v):g}" for v in params['contour_levels']))
+            if 'show_region' in params:
+                self.show_region_check.setChecked(bool(params['show_region']))
             if self.current_pattern is not None:
                 if params.get('selected_frequencies'):
                     self._reselect_nearest(self.frequency_list, self.current_pattern.frequencies,

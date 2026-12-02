@@ -1,11 +1,14 @@
 """
-Specification masks for 1D cuts.
+Specification masks for 1D plots, against theta or against frequency.
 
-A mask is a piecewise-linear limit in (theta, value): an *upper* mask the
-trace must stay below (a sidelobe envelope), or a *lower* mask it must stay
-above (a minimum gain over the coverage). Masks come from a CSV file with
-two columns, theta and value, or from points typed into the mask dialog.
-A mask can be mirrored about theta = 0 so only one side needs defining.
+A mask is a piecewise-linear limit in (x, value): an *upper* mask the trace
+must stay below (a sidelobe envelope), or a *lower* mask it must stay above
+(a minimum gain over the coverage, or over the band). ``axis`` says what x
+is: theta in degrees (the default, and every mask saved before masks had
+an axis) or frequency in MHz. A mask is drawn only on plots against its
+axis. Masks come from a CSV file with two columns, x and value, or from
+points typed into the mask dialog. A theta mask can be mirrored about
+theta = 0 so only one side needs defining.
 
 Masks are drawn as a shaded region with a boundary line built from
 collections, not Line2D, so the data export, the Series table, markers and
@@ -23,6 +26,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 MASK_KINDS = ('upper', 'lower')
+MASK_AXES = {'theta': 'Theta (deg)', 'frequency': 'Frequency (MHz)'}
+X_TEXT = {'theta': ('θ', '°'), 'frequency': ('f', ' MHz')}
 DEFAULT_COLORS = ['#d62728', '#ff7f0e', '#9467bd', '#8c564b']
 
 
@@ -30,16 +35,17 @@ DEFAULT_COLORS = ['#d62728', '#ff7f0e', '#9467bd', '#8c564b']
 class SpecMask:
     name: str = 'Mask'
     kind: str = 'upper'                    # 'upper': trace must stay below; 'lower': above
-    points: List[Tuple[float, float]] = field(default_factory=list)   # (theta_deg, value)
-    mirror: bool = False                   # mirror the points about theta = 0
+    points: List[Tuple[float, float]] = field(default_factory=list)   # (x, value)
+    mirror: bool = False                   # mirror the points about theta = 0 (theta masks)
     color: str = DEFAULT_COLORS[0]
     visible: bool = True
+    axis: str = 'theta'                    # a MASK_AXES key: what the x of the points is
 
     # ---- geometry ------------------------------------------------------
     def curve(self) -> Tuple[np.ndarray, np.ndarray]:
         """The mask as sorted theta and value arrays, mirrored if asked."""
         pts = [(float(t), float(v)) for t, v in self.points]
-        if self.mirror:
+        if self.mirror and self.axis == 'theta':
             pts += [(-t, v) for t, v in pts if t != 0.0]
         if not pts:
             return np.array([]), np.array([])
@@ -100,15 +106,18 @@ class SpecMask:
         clean['points'] = [(float(p[0]), float(p[1])) for p in clean.get('points', [])]
         if clean.get('kind') not in MASK_KINDS:
             clean['kind'] = 'upper'
+        if clean.get('axis') not in MASK_AXES:
+            clean['axis'] = 'theta'
         return cls(**clean)
 
 
 # ---------------------------------------------------------------- CSV I/O
 
 def read_mask_csv(path, name: Optional[str] = None, kind: str = 'upper',
-                  mirror: bool = False) -> SpecMask:
+                  mirror: bool = False, axis: str = 'theta') -> SpecMask:
     """
-    Read a mask from a CSV/whitespace file with columns theta, value.
+    Read a mask from a CSV/whitespace file with columns x, value: theta in
+    degrees, or frequency in MHz for ``axis='frequency'``.
 
     A header line is skipped if its first field is not numeric. Comment
     lines starting with '#' are ignored. Commas, semicolons, tabs and
@@ -133,14 +142,14 @@ def read_mask_csv(path, name: Optional[str] = None, kind: str = 'upper',
                     raise ValueError(f"{path.name}: non-numeric row {raw.strip()!r}")
                 continue            # header
     if len(points) < 2:
-        raise ValueError(f"{path.name}: a mask needs at least two theta, value rows")
-    return SpecMask(name=name or path.stem, kind=kind, points=points, mirror=mirror)
+        raise ValueError(f"{path.name}: a mask needs at least two x, value rows")
+    return SpecMask(name=name or path.stem, kind=kind, points=points, mirror=mirror, axis=axis)
 
 
 def write_mask_csv(mask: SpecMask, path) -> None:
     with open(path, 'w', encoding='utf-8', newline='') as handle:
         writer = csv.writer(handle)
-        writer.writerow(['theta_deg', 'value'])
+        writer.writerow(['frequency_mhz' if mask.axis == 'frequency' else 'theta_deg', 'value'])
         for theta, value in mask.points:
             writer.writerow([theta, value])
 
@@ -168,6 +177,7 @@ def draw_masks(ax, masks: Sequence[SpecMask], alpha=0.15) -> List:
     if ax is None or hasattr(ax, 'set_theta_zero_location'):
         return artists
     ymin, ymax = ax.get_ylim()
+    xlim = ax.get_xlim()
     for mask in masks:
         if not mask.visible:
             continue
@@ -184,10 +194,16 @@ def draw_masks(ax, masks: Sequence[SpecMask], alpha=0.15) -> List:
         ax.add_collection(boundary)
         artists.append(boundary)
     ax.set_ylim(ymin, ymax)          # the fill must not stretch the axes
+    ax.set_xlim(xlim)
     return artists
 
 
-def mask_report(masks: Sequence[SpecMask], traces) -> List[str]:
+def masks_for_axis(masks: Sequence[SpecMask], x_axis: str) -> List[SpecMask]:
+    """The masks drawn on a plot against ``x_axis``."""
+    return [m for m in masks if m.axis == x_axis]
+
+
+def mask_report(masks: Sequence[SpecMask], traces, x_axis: str = 'theta') -> List[str]:
     """
     One line per (mask, trace) pair that violates, plus a pass line per
     mask that nothing violates. ``traces`` is a sequence of
@@ -201,7 +217,8 @@ def mask_report(masks: Sequence[SpecMask], traces) -> List[str]:
         for label, theta, values in traces:
             worst = mask.violation(theta, values)
             if worst is not None:
-                hits.append(f"{label} by {worst[0]:.2f} dB at θ={worst[1]:.1f}°")
+                symbol, unit = X_TEXT.get(x_axis, X_TEXT['theta'])
+                hits.append(f"{label} by {worst[0]:.2f} dB at {symbol}={worst[1]:.1f}{unit}")
         if hits:
             lines.append(f"Mask '{mask.name}' violated: " + "; ".join(hits))
         else:

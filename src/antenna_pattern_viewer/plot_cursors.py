@@ -27,7 +27,7 @@ import numpy as np
 Pin = Tuple[float, float, str, int]
 
 # How the x value is named and formatted for each plot x axis (plot_views)
-X_FORMATS = {'theta': ('θ', '°'), 'frequency': ('f', ' MHz')}
+X_FORMATS = {'theta': ('θ', '°'), 'frequency': ('f', ' MHz'), 'gain': ('G', ' dBi')}
 
 
 class CursorTracker:

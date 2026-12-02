@@ -33,7 +33,7 @@ POSITION_HINTS = {
     'analysis': "Position: beamwidth levels below the peak in dB, e.g. 3, 10. "
                 "Beam analysis applies to gain cuts against theta.",
 }
-AXIS_UNITS = {'theta': 'degrees', 'frequency': 'MHz', 'any': 'the plot’s x units'}
+AXIS_UNITS = {'theta': 'degrees', 'frequency': 'MHz', 'gain': 'dBi', 'any': 'the plot’s x units'}
 
 
 def _centered(widget: QWidget) -> QWidget:

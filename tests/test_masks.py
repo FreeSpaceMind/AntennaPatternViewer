@@ -183,6 +183,6 @@ class TestInWidget:
         qapp.processEvents()
         assert widget.masks[0].name == 'renamed'
         from PyQt6.QtCore import Qt
-        dialog.table.item(0, 5).setCheckState(Qt.CheckState.Unchecked)
+        dialog.table.item(0, dialog.C_VISIBLE).setCheckState(Qt.CheckState.Unchecked)
         qapp.processEvents()
         assert not widget.masks[0].visible and widget._mask_artists == []

@@ -47,6 +47,7 @@ src/antenna_pattern_viewer/
 |-- plotting.py                  # Standalone plotting functions (plot_pattern_cut, frequency_response, etc.)
 |-- plot_layouts.py              # Polar cut, amplitude + phase, small multiples, cut-metric sweep
 |-- plot_views.py                # Registry of 2D plot views: key, x axis, layout, supported tools
+|-- spec_mask.py                 # Specification masks, against theta or frequency
 |-- pattern_markers.py           # Marker table model: Marker, MarkerConfig, evaluate(), readout rows, drawing
 |
 |-- widgets/
@@ -922,6 +923,7 @@ unique `key`, a `layout` (`cut`, `2d_polar`, `polar_cut`, `amp_phase`,
 |---|---|---|
 | `theta` | selected frequencies x phi cuts, against theta | `selected_frequencies`, `selected_phi` |
 | `frequency` | selected directions (each theta in each phi cut), against frequency in MHz | `selected_theta`, `selected_phi` |
+| `gain` | the coverage distribution of a region, one trace per frequency | `selected_frequencies`, `coverage_region` |
 
 The view key is what `plot_type` holds and what styles, remembered axis
 limits and sessions are keyed by, so the two axes never share x limits or
@@ -935,6 +937,12 @@ and `plot_small_multiples` take `x_axis` and `theta`. Against frequency they
 read their data through `plotting.frequency_response()`, which resolves each
 (theta, phi) to the nearest grid point (theta within each phi cut, so
 per-cut theta grids work) and unwraps phase along frequency.
+
+Analysis and map settings travel as view parameters (`reflector_half_angle`,
+`coverage_region`, `coverage_threshold`, `map_projection`, `contours`,
+`contour_levels`, `show_region`); `Plot2DWidget` hands them to the plot as
+`options`. The physics (directivity, efficiencies, coverage, projections,
+group delay) is in FarFieldSpherical; the viewer only draws it.
 
 `PlotWidget` dispatches on `view.layout` and `view.x_axis`, shows the strip
 controls from the flags, and tells the cursor tracker which axis it is on.

@@ -277,9 +277,11 @@ If no phi angle is explicitly selected, the first phi angle is used by default.
 
 | Control | Options | Description |
 |---------|---------|-------------|
-| **X-axis** | `Theta`, `Frequency` | What the plot is drawn against (see above). Switching keeps the format where the other axis has it (Amplitude + Phase stays Amplitude + Phase), otherwise returns to the format last used on that axis |
-| **Format** | Theta: `1D Cut`, `2D Polar`, `Polar Cut`, `Amplitude + Phase`, `Small Multiples`; Frequency: `Frequency Response`, `Amplitude + Phase`, `Small Multiples`, `Cut Metrics` | The layout; see [Formats](#2d-plot) |
-| **Value** | `Gain`, `Phase`, `Axial Ratio` | The quantity to plot on the y-axis (1D) or as color (2D) |
+| **X-axis** | `Theta`, `Frequency`, `Gain level` | What the plot is drawn against (see above; Gain level holds the coverage distribution). Switching keeps the format where the other axis has it (Amplitude + Phase stays Amplitude + Phase), otherwise returns to the format last used on that axis |
+| **Format** | Theta: `1D Cut`, `2D Polar`, `Polar Cut`, `Amplitude + Phase`, `Small Multiples`; Frequency: `Frequency Response`, `Amplitude + Phase`, `Small Multiples`, `Metrics`; Gain level: `Coverage Distribution` | The layout; see [Formats](#2d-plot) |
+| **Value** | `Gain`, `Phase`, `Axial Ratio`, `Group Delay` | The quantity to plot on the y-axis (1D) or as color (2D). **Group Delay** is τ = −(1/2π) dφ/df in ns, from the phase unwrapped across all the pattern's frequencies, at every angle; it needs two or more frequencies. The phase may change by less than 180° between neighbouring frequencies for the unwrapping to be right (a step Δf resolves delays below 1/(2Δf), e.g. 1 ns at 500 MHz steps), so reference the phase to the antenna (Phase Center) rather than to a distant point. Absolute values include any delay left in the phase reference; read it as a variation across angle or band |
+| **Metric** | see below | Shown for the Metrics format |
+| **Projection**, **Contours at**, **Region outline** | 2D map only | See [2D maps](#2d-maps) |
 | **Component** | `Co-pol`, `Cross-pol`, `E-theta`, `E-phi` | Which field component to display |
 | **Show Cross-Pol** | Checkbox | When checked, overlays the cross-polarization component on the same axes as the main component |
 | **Unwrap Phase** | Checkbox | When checked and plotting phase, removes $2\pi$ discontinuities by applying `numpy.unwrap` along the x axis (theta, or frequency) |
@@ -740,7 +742,7 @@ The primary visualization widget, powered by matplotlib. It renders either 1D Ca
 | Format | What it shows |
 |--------|---------------|
 | **1D Cut** | The selected φ cuts against θ on one axes |
-| **2D Polar** | A colour map of the whole sphere, θ radial and φ angular, for one frequency |
+| **2D Polar** | A colour map of the sphere for one frequency, in the chosen projection (see [2D maps](#2d-maps)) |
 | **Polar Cut** | The selected cuts on a polar axes with θ as the angle and the value as the radius: the classic antenna polar chart. A sided pattern is closed into full great circles (θ from −180° to 180°) so each cut is a complete ring; boresight is at the top and positive θ runs clockwise. For gain the radial axis runs from the peak down 40 dB; the Radial limit fields on the strip override it |
 | **Amplitude + Phase** | Gain over phase for the same cuts in two stacked panels sharing θ. The Y-axis fields apply to the amplitude panel; markers and masks go on it too |
 | **Small Multiples** | One panel per selected frequency, each showing the selected φ cuts, with shared axes so panels compare directly. Markers, masks and cursors work per panel |
@@ -752,7 +754,28 @@ Against **frequency** (X-axis = Frequency):
 | **Frequency Response** | Gain, phase or axial ratio against frequency at each selected direction (θ, φ), co-pol solid and cross-pol dotted. Normalize puts the highest plotted gain at 0 dB, or the first trace's phase at the lowest frequency at 0°. Supports statistics across the directions and pattern comparison |
 | **Amplitude + Phase** | Gain over phase against frequency for the same directions, in two stacked panels sharing the frequency axis |
 | **Small Multiples** | One panel per selected φ cut, each showing the selected θ directions, with shared axes |
-| **Cut Metrics** | A pattern metric against frequency, one trace per selected φ cut (formerly *Frequency Sweep*). The **Sweep metric** combo (shown only for this format) offers peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint), boresight cross-polar discrimination and first null depth. Metrics are read from each cut the way the markers read them |
+| **Metrics** | A metric against frequency (formerly *Frequency Sweep*). The **Metric** combo lists two groups. *Per φ cut* (one trace per selected cut): peak gain, boresight gain, half-power beamwidth, first sidelobe level, peak angle (squint), boresight cross-polar discrimination and first null depth, read from each cut the way the beam-analysis marker reads them. *Whole pattern* (one trace): peak directivity, peak gain of the total field, radiation efficiency, the reflector feed efficiencies, and coverage statistics; see [Whole-pattern metrics](#whole-pattern-metrics). Supports pattern comparison |
+
+Against **gain level** (X-axis = Gain level):
+
+| Format | What it shows |
+|--------|---------------|
+| **Coverage Distribution** | For each selected frequency, the percentage of the coverage region (Analysis Settings) whose gain is at or above each level: read across at 95 % for the gain met over 95 % of the region. Weighted by solid angle. Uses the selected Component. Supports pattern comparison; a Point marker on the Gain level axis reads the percentage at a gain |
+
+#### Whole-pattern metrics
+
+Computed by FarFieldSpherical on the sided sphere, weighted by solid angle:
+
+| Metric | Definition |
+|--------|------------|
+| **Peak directivity** | 4π U_max / P_total of the total field (the power in E_θ and E_φ together); partial spheres are extrapolated as in `calculate_directivity` |
+| **Peak gain, total field** | The highest total-field power (E_θ and E_φ together), in dBi |
+| **Radiation efficiency** | Peak gain over peak directivity. Only meaningful when the file holds calibrated gain (field magnitudes that read directly as dBi) |
+| **Feed efficiencies** | For a paraboloid whose rim subtends the **reflector half-angle θ₀** (Analysis Settings), with the feed's θ = 0 at the vertex: *spillover* (power inside θ₀ / total power), *polarization* (co-pol power inside θ₀ / power inside θ₀), *taper* (illumination uniformity in the aperture), *phase* (phase uniformity) and *aperture* (their product). *Feed efficiencies* draws all five; the others one each. The phase efficiency is taken about the pattern's phase reference, so apply a Phase Center translation first. Blockage, surface error and reflector losses are not included. The pattern must reach θ₀, and power outside a partial sphere is not counted |
+| **Minimum / mean gain over region** | The lowest sample, and the solid-angle-weighted mean of linear power, inside the coverage region, for the selected Component |
+| **Region at or above threshold** | The percentage of the region's solid angle with gain at or above the **gain threshold** |
+
+**Analysis Settings** (View panel; shown only when the view uses them) hold the reflector half-angle, the **coverage region** (a *cone* of a half-angle about a direction; a *θ/φ box*, where φ from > φ to wraps through 0°; or a *u-v polygon* of vertices in sine space, front hemisphere) and the gain threshold. A region is resolved to about half a grid step at its edge. They are saved with the view settings and with a session.
 
 Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Masks are defined in θ and are offered only on the theta formats; markers work on both axes (see Markers), and cursors read the frequency in MHz on the frequency formats.
 
@@ -806,9 +829,24 @@ A new Point marker starts at cursor A when one is pinned, otherwise in the middl
 
 **Cursors** on the plot strip (the Cartesian formats on either axis) enables a data tip that follows the mouse and reports the trace, θ (or frequency) and value of the nearest sample. A left click pins cursor A; a second click pins cursor B and shows Δθ and Δvalue between them, both on the plot and in the readout under the strip. A third click starts a new pair; a right click clears. The two cursors may sit on different traces, which is how you read a co/cross ratio or the difference between two cuts at the same angle. Cursors are ignored while the toolbar's zoom or pan tool is active, and pinned cursors survive replots and processing changes.
 
+### 2D Maps
+
+The **Projection** combo (Plot Settings, 2D Polar only) chooses how the sphere is drawn:
+
+| Projection | Axes |
+|------------|------|
+| **Polar (θ radial)** | θ from the centre, φ around; the default |
+| **θ-φ rectangular** | φ across, θ up |
+| **u-v (sine space)** | u = sin θ cos φ, v = sin θ sin φ; the front hemisphere (θ < 90°) |
+| **Az/El** | Azimuth over elevation: el = asin(sin θ sin φ), az = atan2(sin θ cos φ, cos θ); boresight at the centre and φ = 0 along azimuth |
+
+The Cartesian projections are resampled from the pattern grid (linear interpolation; nearest-neighbour for phase, which wraps). **Contours at** draws contour lines: for gain they are dB below the map's peak (e.g. `-3, -10`), otherwise values. **Region outline** draws the coverage region from Analysis Settings as a white dashed line, to check a region before reading its statistics. Each projection keeps its own axis limits. The statistic map (Statistics) works in every projection.
+
 ### Specification Masks
 
 **Masks…** on the plot strip (1D cut, Amplitude + Phase and Small Multiples) opens a floating dialog listing the specification masks. A mask is a piecewise-linear limit in θ and value: an *upper* mask shades the region a trace must stay below (a sidelobe envelope); a *lower* mask shades the region it must stay above (minimum gain over the coverage). Masks come from **Import CSV…** (two columns, θ in degrees and value, header optional, any of comma, semicolon, tab or space as separator) or from **Add points…**, which opens a small table of breakpoints. A mask can be mirrored about θ = 0 so only one side needs defining. Colour is picked by double-clicking the Colour cell; Visible toggles a mask without deleting it. **Save set…** and **Load set…** exchange the whole list as JSON.
+
+**Against frequency.** Each mask is *against* θ (degrees) or frequency (MHz), chosen in the points editor and shown in the Against column; masks saved before this option are θ masks. A mask is drawn only on plots against its own axis, so a minimum-gain-over-band mask appears on the Frequency Response, Amplitude + Phase and Small Multiples formats against frequency and a sidelobe envelope on the θ cuts. A new mask is made against the plot on screen (on a frequency plot: a lower limit across the band on screen); a CSV import's first column is read in that axis's units. Mirroring applies to θ masks only.
 
 Every visible mask is drawn on each cut panel and appears in the legend. The readout under the strip reports, per mask, either the smallest margin to any plotted trace or the worst violation with the trace, the excess in dB and the angle. Values are read from the plotted traces, so normalization and processing are respected. Masks are not traces: the data export, the Series table, markers and cursors ignore them. Masks are saved with a session.
 

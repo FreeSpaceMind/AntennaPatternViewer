@@ -42,8 +42,9 @@ MARKER_KINDS: Dict[str, str] = {
     'min': 'Minimum',
     'analysis': 'Beam analysis',
 }
-MARKER_AXES: Dict[str, str] = {'theta': 'Theta', 'frequency': 'Frequency', 'any': 'Any'}
-X_UNITS: Dict[str, str] = {'theta': '°', 'frequency': ' MHz'}
+MARKER_AXES: Dict[str, str] = {'theta': 'Theta', 'frequency': 'Frequency', 'gain': 'Gain level',
+                               'any': 'Any'}
+X_UNITS: Dict[str, str] = {'theta': '°', 'frequency': ' MHz', 'gain': ' dBi'}
 ALL_TRACES = '*'
 DEFAULT_TRACE_LIMIT = 8
 

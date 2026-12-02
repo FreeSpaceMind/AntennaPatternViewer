@@ -7,6 +7,10 @@ from PyQt6.QtCore import pyqtSignal
 from antenna_pattern_viewer.widgets.plot_widget import PlotWidget
 from antenna_pattern_viewer.plot_views import get_view
 
+# View parameters handed to the plot as analysis and map options
+OPTION_KEYS = ('reflector_half_angle', 'coverage_region', 'coverage_threshold',
+               'map_projection', 'contours', 'contour_levels', 'show_region')
+
 import logging
 
 logger = logging.getLogger(__name__)
@@ -125,6 +129,7 @@ class Plot2DWidget(QWidget):
         comparison_instances = self.data_model.get_comparison_instances()
         enable_comparison = params.get('enable_comparison', True)
 
+        options = {key: params.get(key) for key in OPTION_KEYS}
         view = get_view(plot_type)
         if (comparison_instances and enable_comparison and
                 view.comparison and not statistics_enabled):
@@ -132,7 +137,8 @@ class Plot2DWidget(QWidget):
             self._plot_comparison(
                 pattern, comparison_instances, frequencies, phi_angles,
                 value_type, show_cross_pol, unwrap_phase,
-                plot_format=view.key, theta_angles=theta_angles, component=component
+                plot_format=view.key, theta_angles=theta_angles, component=component,
+                sweep_metric=params.get('sweep_metric', 'peak_gain'), options=options
             )
         else:
             # Single pattern plotting (existing behavior)
@@ -153,7 +159,8 @@ class Plot2DWidget(QWidget):
                     percentile_range=percentile_range,
                     pattern_key=self._active_pattern_key(),
                     sweep_metric=params.get('sweep_metric', 'peak_gain'),
-                    pattern_name=self._active_pattern_name()
+                    pattern_name=self._active_pattern_name(),
+                    options=options,
                 )
                 self.plot_updated.emit()
             except Exception as e:
@@ -161,7 +168,8 @@ class Plot2DWidget(QWidget):
 
     def _plot_comparison(self, active_pattern, comparison_instances, frequencies,
                          phi_angles, value_type, show_cross_pol, unwrap_phase,
-                         plot_format='1d_cut', theta_angles=None, component='e_co'):
+                         plot_format='1d_cut', theta_angles=None, component='e_co',
+                         sweep_metric='peak_gain', options=None):
         """Plot active pattern and comparison patterns together."""
         # Build pattern list: active first, then comparison
         patterns = [active_pattern]
@@ -186,6 +194,8 @@ class Plot2DWidget(QWidget):
                 plot_format=plot_format,
                 theta_angles=theta_angles,
                 component=component,
+                sweep_metric=sweep_metric,
+                options=options,
             )
             self.plot_updated.emit()
         except Exception as e:

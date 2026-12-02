@@ -22,9 +22,10 @@ from ..plot_style import PlotStyle, apply_style, cycle_colors, series_labels
 from ..pattern_markers import MarkerConfig, Trace, draw_reading, evaluate, readout_rows, readout_text
 from ..widgets.marker_readout import MarkerReadout
 from ..widgets.readout_panel import ReadoutPanel
-from ..plot_layouts import (plot_amplitude_phase, plot_frequency_sweep, plot_polar_cut,
+from ..plot_layouts import (plot_amplitude_phase, plot_coverage_ccdf, plot_frequency_sweep,
+                            plot_metric_sweep, plot_polar_cut,
                             plot_small_multiples)
-from ..spec_mask import SpecMask, draw_masks, mask_report
+from ..spec_mask import SpecMask, draw_masks, mask_report, masks_for_axis
 from ..plot_cursors import CursorTracker
 from ..plot_views import VIEWS, get_view
 from PyQt6.QtCore import QSettings
@@ -72,6 +73,10 @@ class PlotWidget(QWidget):
         self._cycle_colors = None
         self._comparison_args = None
         self.current_sweep_metric = 'peak_gain'
+        # Analysis and map options from the View panel (plot_layouts.DEFAULT_OPTIONS
+        # plus map_projection, contours, contour_levels, show_region)
+        self.current_options = {}
+        self.current_limits_key = '1d_cut'
         self.current_pattern_name = None
         self.marker_config = MarkerConfig()
         self.markers_dialog = None
@@ -275,7 +280,7 @@ class PlotWidget(QWidget):
                     statistics_enabled=False, show_range=True,
                     statistic_type='mean', percentile_range=(25, 75),
                     preserve_limits=True, pattern_key=None, sweep_metric='peak_gain',
-                    pattern_name=None, theta_angles=None
+                    pattern_name=None, theta_angles=None, options=None
     ):
         """
         Update the plot with new data and parameters.
@@ -294,13 +299,21 @@ class PlotWidget(QWidget):
             show_range: Whether to show min/max range for statistics
             statistic_type: Type of statistic ('mean', 'median', 'rms', 'percentile', 'std')
             percentile_range: Tuple of (lower, upper) percentiles
+            options: analysis and map settings: reflector_half_angle,
+                coverage_region, coverage_threshold (metrics and coverage),
+                map_projection, contours, contour_levels, show_region (2D map)
         """
         import numpy as np
         from ..plotting import plot_pattern_cut, plot_pattern_2d_polar, plot_pattern_statistics
         
         # Track if plot format is changing (for axis limits handling)
         old_plot_format = self.current_plot_format
-        format_changing = (old_plot_format != plot_format)
+        options = dict(options or {})
+        old_limits_key = self.current_limits_key
+        limits_key = self.limits_key(plot_format, options)
+        # A different map projection is a different set of axes: its limits
+        # are kept apart like another format's.
+        format_changing = (old_limits_key != limits_key)
 
         # Store current parameters for replotting
         self.current_pattern = pattern
@@ -319,10 +332,12 @@ class PlotWidget(QWidget):
         self.current_pattern_key = pattern_key
         self.current_sweep_metric = sweep_metric
         self.current_pattern_name = pattern_name
+        self.current_options = options
+        self.current_limits_key = limits_key
         self._comparison_args = None
 
         # Update control labels and visibility based on plot format
-        self.update_controls_for_plot_format(format_changing, old_plot_format)
+        self.update_controls_for_plot_format(format_changing, old_limits_key)
 
         # Axis limits describe the pattern they were taken from. Keeping them
         # across a different pattern leaves a narrow-beam pattern drawn on a
@@ -344,7 +359,7 @@ class PlotWidget(QWidget):
         # Save current matplotlib axis limits before clearing (skip if resetting)
         if preserve_limits and self.figure.axes and not format_changing:
             ax = self._data_axes[0] if self._data_axes else self.figure.axes[0]
-            limits = self._limits(old_plot_format)
+            limits = self._limits(old_limits_key)
             limits['ylim'] = ax.get_ylim()
             if hasattr(ax, 'set_theta_zero_location'):
                 if getattr(self, 'current_colorbar', None):
@@ -359,7 +374,7 @@ class PlotWidget(QWidget):
         self._data_axes = []
         self._marker_axes = []
         self.ax = None
-        if plot_format in self.POLAR_FORMATS:
+        if self.uses_polar_axes(plot_format, options):
             self.ax = self.figure.add_subplot(111, projection='polar')
         elif plot_format not in self.MULTI_AXES_FORMATS:
             self.ax = self.figure.add_subplot(111)
@@ -386,7 +401,7 @@ class PlotWidget(QWidget):
                     normalize=self.normalize_check.isChecked(),
                     interpolation='bicubic' if self.smooth_check.isChecked() else 'none',
                     vmin=vmin, vmax=vmax, statistic=statistic_type,
-                    percentile_range=percentile_range)
+                    percentile_range=percentile_range, **self._map_kwargs(options))
                 self.current_colorbar = cbar
 
             # Statistics plot across phi cuts or frequencies against theta
@@ -437,6 +452,7 @@ class PlotWidget(QWidget):
                     interpolation=interpolation,
                     vmin=vmin,
                     vmax=vmax,
+                    **self._map_kwargs(options),
                 )
                 # Store colorbar reference for formatting updates
                 self.current_colorbar = cbar
@@ -471,7 +487,13 @@ class PlotWidget(QWidget):
 
             elif view.layout == 'sweep':
                 plot_frequency_sweep(pattern, phi_angles, metric=sweep_metric,
-                                     component=component, ax=self.ax, colors=self._cycle_colors)
+                                     component=component, ax=self.ax, colors=self._cycle_colors,
+                                     options=options, pattern_name=pattern_name)
+
+            elif view.layout == 'ccdf':
+                plot_coverage_ccdf([pattern], [pattern_name or 'Pattern'], frequencies,
+                                   component=component, options=options, ax=self.ax,
+                                   colors=self._cycle_colors)
 
             # 1D line against theta or frequency (default)
             else:
@@ -499,8 +521,8 @@ class PlotWidget(QWidget):
             # Restore saved axis limits to preserve scale across data changes.
             # Shared axes propagate x; y goes to the first (amplitude) panel.
             if preserve_limits:
-                limits = self._limits(plot_format)
-                if plot_format not in self.POLAR_FORMATS and limits.get('xlim'):
+                limits = self._limits(limits_key)
+                if not self.uses_polar_axes(plot_format, options) and limits.get('xlim'):
                     self.ax.set_xlim(limits['xlim'])
                 if limits.get('ylim'):
                     self.ax.set_ylim(limits['ylim'])
@@ -533,7 +555,8 @@ class PlotWidget(QWidget):
     def update_comparison_plot(self, patterns, labels, frequencies, phi_angles,
                                value_type, show_cross_pol, unwrap_phase=True,
                                preserve_limits=True, plot_format='1d_cut',
-                               theta_angles=None, component='e_co'):
+                               theta_angles=None, component='e_co', sweep_metric='peak_gain',
+                               options=None):
         """
         Plot multiple patterns on the same axes for comparison.
 
@@ -550,9 +573,14 @@ class PlotWidget(QWidget):
             theta_angles: directions' theta for the frequency view
             component: field component for the frequency view
         """
-        x_axis = get_view(plot_format).x_axis
-        old_plot_format = self.current_plot_format
-        format_changing = old_plot_format != plot_format
+        view = get_view(plot_format)
+        x_axis = view.x_axis
+        options = dict(options or {})
+        old_limits_key = self.current_limits_key
+        format_changing = old_limits_key != plot_format
+        self.current_limits_key = plot_format
+        self.current_sweep_metric = sweep_metric
+        self.current_options = options
 
         # Store current parameters (use first pattern as reference)
         self.current_pattern = patterns[0] if patterns else None
@@ -572,10 +600,11 @@ class PlotWidget(QWidget):
                                      frequencies=frequencies, phi_angles=phi_angles,
                                      value_type=value_type, show_cross_pol=show_cross_pol,
                                      unwrap_phase=unwrap_phase, plot_format=plot_format,
-                                     theta_angles=theta_angles, component=component)
+                                     theta_angles=theta_angles, component=component,
+                                     sweep_metric=sweep_metric, options=options)
 
         # Update control labels for the view
-        self.update_controls_for_plot_format(format_changing, old_plot_format)
+        self.update_controls_for_plot_format(format_changing, old_limits_key)
 
         # Save current matplotlib axis limits before clearing. Only limits
         # taken from the same view are kept: theta degrees must never be
@@ -604,20 +633,26 @@ class PlotWidget(QWidget):
             # Every selected frequency, as for a single pattern
             freq_per_pattern = [list(frequencies) if frequencies else None] * num_patterns
 
-            # Use plot_multiple_patterns for comparison
-            plot_multiple_patterns(
-                patterns=patterns,
-                labels=labels,
-                frequencies=freq_per_pattern,
-                phi_angles=phi_angles_per_pattern,
-                show_cross_pol=show_cross_pol,
-                value_type=value_type,
-                unwrap_phase=unwrap_phase,
-                ax=self.ax,
-                x_axis=x_axis,
-                theta_angles=theta_angles,
-                component=component,
-            )
+            if view.layout == 'sweep':
+                plot_metric_sweep(patterns, labels, phi_angles, sweep_metric, component,
+                                  options, ax=self.ax)
+            elif view.layout == 'ccdf':
+                plot_coverage_ccdf(patterns, labels, frequencies, component=component,
+                                   options=options, ax=self.ax)
+            else:
+                plot_multiple_patterns(
+                    patterns=patterns,
+                    labels=labels,
+                    frequencies=freq_per_pattern,
+                    phi_angles=phi_angles_per_pattern,
+                    show_cross_pol=show_cross_pol,
+                    value_type=value_type,
+                    unwrap_phase=unwrap_phase,
+                    ax=self.ax,
+                    x_axis=x_axis,
+                    theta_angles=theta_angles,
+                    component=component,
+                )
 
             # Restore saved axis limits
             if preserve_limits:
@@ -641,6 +676,35 @@ class PlotWidget(QWidget):
             logger.exception("Comparison plotting error: %s", e)
             self.canvas.draw()
 
+    MAP_OPTION_KEYS = ('map_projection', 'contours', 'contour_levels', 'show_region')
+
+    @staticmethod
+    def _projection(plot_format, options) -> str:
+        if get_view(plot_format).layout != '2d_polar':
+            return ''
+        return (options or {}).get('map_projection') or 'polar'
+
+    def limits_key(self, plot_format, options=None) -> str:
+        """The key remembered limits are kept under: the format, plus the map projection."""
+        projection = self._projection(plot_format, options)
+        return plot_format if projection in ('', 'polar') else f"{plot_format}:{projection}"
+
+    def uses_polar_axes(self, plot_format, options=None) -> bool:
+        view = get_view(plot_format)
+        if view.layout == '2d_polar':
+            return self._projection(plot_format, options) == 'polar'
+        return view.polar
+
+    def _map_kwargs(self, options) -> dict:
+        """The 2D map's projection, contour and region arguments from the options."""
+        options = options or {}
+        kwargs = {'projection': options.get('map_projection') or 'polar'}
+        if options.get('contours'):
+            kwargs['contour_levels'] = list(options.get('contour_levels') or [-3.0, -10.0])
+        if options.get('show_region'):
+            kwargs['region'] = options.get('coverage_region')
+        return kwargs
+
     def _limits(self, plot_format):
         """Remembered matplotlib limits for a plot format (created on demand)."""
         return self.current_matplotlib_limits.setdefault(
@@ -655,7 +719,7 @@ class PlotWidget(QWidget):
         """Show the strip controls that make sense for the current plot format."""
         fmt = self.current_plot_format
         view = get_view(fmt)
-        is_polar = view.polar
+        is_polar = self.uses_polar_axes(fmt, self.current_options)
         is_image = view.layout == '2d_polar'
         self.cursors.set_x_axis(view.x_axis)
 
@@ -663,7 +727,7 @@ class PlotWidget(QWidget):
             self.save_current_axis_limits(old_plot_format)
 
         self.legend_colorbar_check.setText("Colorbar" if is_image else "Legend")
-        if is_image:
+        if is_image and is_polar:
             self.y_theta_label.setText("Theta:")
         elif fmt == 'polar_cut':
             self.y_theta_label.setText("Radial:")
@@ -687,7 +751,7 @@ class PlotWidget(QWidget):
 
         for widget in (self.z_label, self.z_min_edit, self.z_to_label, self.z_max_edit):
             widget.setVisible(is_image)
-        self.smooth_check.setVisible(is_image)
+        self.smooth_check.setVisible(is_image and is_polar)
         self.markers_check.setVisible(view.markers)
         self.markers_btn.setVisible(view.markers)
         self.cursors_check.setVisible(fmt in self.CURSOR_FORMATS)
@@ -698,7 +762,7 @@ class PlotWidget(QWidget):
             self.cursors.disable()
 
         if format_changing:
-            self.restore_axis_limits(fmt)
+            self.restore_axis_limits(self.current_limits_key)
 
     def get_colorbar_limits(self):
         """Get colorbar limits from Z-axis controls."""
@@ -739,6 +803,7 @@ class PlotWidget(QWidget):
                 pattern_key=getattr(self, 'current_pattern_key', None),
                 sweep_metric=getattr(self, 'current_sweep_metric', 'peak_gain'),
                 pattern_name=getattr(self, 'current_pattern_name', None),
+                options=getattr(self, 'current_options', None),
             )
     
     def save_plot(self, filename):
@@ -784,7 +849,7 @@ class PlotWidget(QWidget):
 
     def reset_scale(self):
         """Reset axis limits to auto-scale."""
-        plot_type = self.current_plot_format
+        plot_type = self.current_limits_key
         self.current_matplotlib_limits[plot_type] = {'xlim': None, 'ylim': None, 'zlim': None}
         self.clear_axis_limits(plot_type)
         self.replot_current_data(preserve_limits=False)
@@ -1026,6 +1091,7 @@ class PlotWidget(QWidget):
             self.mask_dialog.masks_changed.connect(self._on_masks_changed)
         else:
             self.mask_dialog.set_masks(self.masks)
+        self.mask_dialog.set_context(*self._mask_context())
         self.mask_dialog.show()
         self.mask_dialog.raise_()
         self.mask_dialog.activateWindow()
@@ -1036,7 +1102,9 @@ class PlotWidget(QWidget):
             self.update_plot_formatting()
 
     def _draw_masks(self):
-        """Draw the masks on the marker axes and report violations."""
+        """Draw the masks for this plot's x axis on the marker axes and report violations."""
+        from ..plotting import trace_name
+
         for artist in self._mask_artists:
             try:
                 artist.remove()
@@ -1044,25 +1112,31 @@ class PlotWidget(QWidget):
                 pass
         self._mask_artists = []
         self._mask_text = ""
-        fmt = self.current_plot_format
+        view = get_view(self.current_plot_format)
         axes = [a for a in self._marker_axes if a is not None]
-        if not self.masks or fmt not in self.MASK_FORMATS or not axes:
+        masks = masks_for_axis(self.masks, view.x_axis)
+        if not masks or not view.masks or not axes:
             return
         reports = []
         for ax in axes:
-            self._mask_artists += draw_masks(ax, self.masks)
-            traces = [(line.get_label(), line.get_xdata(), line.get_ydata())
-                      for line in ax.get_lines()
-                      if not line.get_label().startswith('_') and line.get_visible()]
+            self._mask_artists += draw_masks(ax, masks)
+            traces = [(trace_name(line), line.get_xdata(), line.get_ydata())
+                      for line in ax.get_lines() if trace_name(line) and line.get_visible()]
             panel = f"[{ax.get_title()}] " if len(axes) > 1 and ax.get_title() else ""
-            reports += [panel + line for line in mask_report(self.masks, traces)]
+            reports += [panel + line for line in mask_report(masks, traces, view.x_axis)]
         self._mask_text = "\n".join(reports)
+
+    def _mask_context(self):
+        """The plot's x axis and x range, for the mask dialog's new masks."""
+        view = get_view(self.current_plot_format)
+        xlim = self._data_axes[0].get_xlim() if self._data_axes else None
+        return view.x_axis, xlim
 
     def strip_state(self) -> dict:
         """The plot strip's settings, for a session file."""
         # The live limit fields belong to the current format's memory; the
         # memory is only written on a format change, so write it now.
-        self.save_current_axis_limits(self.current_plot_format)
+        self.save_current_axis_limits(self.current_limits_key)
         return {
             'grid': self.grid_check.isChecked(),
             'legend': self.legend_colorbar_check.isChecked(),
@@ -1095,7 +1169,7 @@ class PlotWidget(QWidget):
             self._limit_fields(key).update({k: str(v) for k, v in fields.items()})
         # The fields on screen follow the memory of whatever format is (or
         # becomes) current; a later format switch restores its own entry.
-        self.restore_axis_limits(self.current_plot_format)
+        self.restore_axis_limits(self.current_limits_key)
         self._on_cursors_toggled(self.cursors_check.isChecked())
         if self.current_pattern is not None:
             self.replot_current_data(preserve_limits=False)

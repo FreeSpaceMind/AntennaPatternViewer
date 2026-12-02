@@ -145,6 +145,8 @@ def plot_polar_cut(pattern: FarFieldSpherical, frequencies, phi, value_type='gai
         ax.set_title(title or f"Polar cut, {units}", pad=18)
     elif kind == 'phase':
         ax.set_title(title or "Polar cut, phase (deg)", pad=18)
+    elif kind == 'group_delay':
+        ax.set_title(title or "Polar cut, group delay (ns)", pad=18)
     else:
         ax.set_title(title or "Polar cut, axial ratio (dB)", pad=18)
     if n_traces:
@@ -271,24 +273,180 @@ def sweep_metrics(pattern, phi, component='e_co') -> Dict[str, np.ndarray]:
     return out
 
 
-def plot_frequency_sweep(pattern, phi, metric='peak_gain', component='e_co', ax=None,
-                         colors=None, title: Optional[str] = None):
-    """One trace per phi cut of ``metric`` against frequency in MHz."""
-    if metric not in SWEEP_METRICS:
-        raise ValueError(f"Unknown sweep metric {metric!r}; choose from {list(SWEEP_METRICS)}")
+# Whole-pattern metrics: one value per frequency for the pattern as a whole
+PATTERN_METRICS: Dict[str, str] = {
+    'directivity': 'Peak directivity (dBi)',
+    'peak_gain_total': 'Peak gain, total field (dBi)',
+    'radiation_efficiency': 'Radiation efficiency (%)',
+    'feed_efficiencies': 'Feed efficiencies (%)',
+    'aperture_efficiency': 'Aperture efficiency (%)',
+    'spillover_efficiency': 'Spillover efficiency (%)',
+    'taper_efficiency': 'Taper efficiency (%)',
+    'phase_efficiency': 'Phase efficiency (%)',
+    'polarization_efficiency': 'Polarization efficiency (%)',
+    'coverage_min_gain': 'Minimum gain over region (dBi)',
+    'coverage_mean_gain': 'Mean gain over region (dBi)',
+    'coverage_fraction': 'Region at or above threshold (%)',
+}
+FEED_METRICS = ('feed_efficiencies', 'aperture_efficiency', 'spillover_efficiency',
+                'taper_efficiency', 'phase_efficiency', 'polarization_efficiency')
+COVERAGE_METRICS = ('coverage_min_gain', 'coverage_mean_gain', 'coverage_fraction')
+ALL_METRICS: Dict[str, str] = {**SWEEP_METRICS, **PATTERN_METRICS}
+
+DEFAULT_OPTIONS = {
+    'reflector_half_angle': 60.0,       # degrees, for the feed efficiencies
+    'coverage_region': None,            # farfield_spherical region dict; None = 20 deg cone
+    'coverage_threshold': 0.0,          # dBi, for coverage_fraction
+}
+
+
+def _options(options) -> dict:
+    merged = dict(DEFAULT_OPTIONS)
+    merged.update({k: v for k, v in (options or {}).items() if v is not None})
+    return merged
+
+
+def pattern_metric(pattern, metric: str, component: str = 'e_co', options=None):
+    """
+    A whole-pattern metric against frequency, as a list of (name, values)
+    series (one, or the five feed efficiencies for 'feed_efficiencies').
+    Efficiencies are in percent. ``options``: see DEFAULT_OPTIONS.
+    """
+    import farfield_spherical as ffs
+
+    opts = _options(options)
+    if metric == 'directivity':
+        return [('Directivity', ffs.peak_directivity(pattern))]
+    if metric == 'peak_gain_total':
+        return [('Peak gain', ffs.peak_gain_total(pattern))]
+    if metric == 'radiation_efficiency':
+        return [('Radiation efficiency', 100.0 * ffs.radiation_efficiency(pattern))]
+    if metric in FEED_METRICS:
+        eff = ffs.feed_efficiencies(pattern, float(opts['reflector_half_angle']))
+        names = (ffs.EFFICIENCY_NAMES if metric == 'feed_efficiencies'
+                 else (metric[:-len('_efficiency')],))
+        return [(name.capitalize(), 100.0 * getattr(eff, name)) for name in names]
+    if metric in COVERAGE_METRICS:
+        region = ffs.region_from_dict(opts['coverage_region'])
+        stats = ffs.coverage_statistics(pattern, region, component,
+                                        threshold=float(opts['coverage_threshold']))
+        if metric == 'coverage_min_gain':
+            return [('Minimum', stats.min_gain)]
+        if metric == 'coverage_mean_gain':
+            return [('Mean', stats.mean_gain)]
+        return [(f"≥ {stats.threshold:g} dBi", 100.0 * stats.fraction_above)]
+    raise ValueError(f"Unknown pattern metric {metric!r}")
+
+
+def _metric_title(metric: str, options) -> str:
+    opts = _options(options)
+    title = f"{ALL_METRICS[metric]} vs frequency"
+    if metric in FEED_METRICS:
+        title += f" (θ₀ = {float(opts['reflector_half_angle']):g}°)"
+    elif metric in COVERAGE_METRICS:
+        import farfield_spherical as ffs
+        title += f"\nRegion: {ffs.region_from_dict(opts['coverage_region']).describe()}"
+    return title
+
+
+LINESTYLES = ['-', '--', ':', '-.']
+
+
+def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component='e_co',
+                      options=None, ax=None, colors=None, title: Optional[str] = None):
+    """
+    A metric against frequency for one or more patterns.
+
+    Cut metrics (SWEEP_METRICS) give one trace per phi cut; whole-pattern
+    metrics (PATTERN_METRICS) one per pattern, or one per efficiency for
+    'feed_efficiencies'. With several patterns each has its own colour
+    (and, for the feed efficiencies, its own line style).
+    """
+    from .plotting import set_trace_name
+
+    if metric not in ALL_METRICS:
+        raise ValueError(f"Unknown sweep metric {metric!r}; choose from {list(ALL_METRICS)}")
     if ax is None:
-        fig = Figure(figsize=(10, 6))
-        ax = fig.add_subplot(111)
-    phi_idx = _phi_indices(pattern, phi)
-    data = sweep_metrics(pattern, phi, component)[metric]
-    x = np.asarray(pattern.frequencies, dtype=float) / 1e6
-    palette = _line_colors(colors, len(phi_idx))
-    for j, pj in enumerate(phi_idx):
-        ax.plot(x, data[:, j], 'o-', color=palette[j], markersize=4,
-                label=f"φ={float(pattern.phi_angles[pj]):.1f}°")
+        ax = Figure(figsize=(10, 6)).add_subplot(111)
+    multi = len(patterns) > 1
+    for k, (pattern, name) in enumerate(zip(patterns, labels)):
+        x = np.asarray(pattern.frequencies, dtype=float) / 1e6
+        if metric in SWEEP_METRICS:
+            phi_idx = _phi_indices(pattern, phi)
+            data = sweep_metrics(pattern, phi, component)[metric]
+            palette = _line_colors(colors, len(patterns) if multi else len(phi_idx))
+            for j, pj in enumerate(phi_idx):
+                cut = f"φ={float(pattern.phi_angles[pj]):.1f}°"
+                label = f"{name}, {cut}" if multi else cut
+                line = ax.plot(x, data[:, j], 'o', color=palette[k if multi else j], markersize=4,
+                               linestyle=LINESTYLES[j % len(LINESTYLES)] if multi else '-',
+                               label=label, gid=name)[0]
+                set_trace_name(line, label)
+            continue
+        series = pattern_metric(pattern, metric, component, options)
+        palette = _line_colors(colors, len(series) if len(series) > 1 else len(patterns))
+        for j, (quantity, values) in enumerate(series):
+            if len(series) > 1:
+                color, style = palette[j], LINESTYLES[k % len(LINESTYLES)]
+                label = f"{name}: {quantity}" if multi else quantity
+            else:
+                color, style = palette[k], '-'
+                label = name if multi else quantity
+            line = ax.plot(x, values, 'o', linestyle=style, color=color, markersize=4,
+                           label=label, gid=name)[0]
+            set_trace_name(line, label)
     ax.set_xlabel('Frequency (MHz)')
-    ax.set_ylabel(SWEEP_METRICS[metric])
-    ax.set_title(title or f"{SWEEP_METRICS[metric]} vs frequency")
+    ax.set_ylabel(ALL_METRICS[metric])
+    ax.set_title(title or _metric_title(metric, options))
     ax.grid(True, alpha=0.3)
-    ax.legend(loc='best')
+    if ax.get_lines():
+        ax.legend(loc='best')
+    return ax
+
+
+def plot_frequency_sweep(pattern, phi, metric='peak_gain', component='e_co', ax=None,
+                         colors=None, title: Optional[str] = None, options=None,
+                         pattern_name: Optional[str] = None):
+    """One pattern's metric against frequency in MHz (see plot_metric_sweep)."""
+    return plot_metric_sweep([pattern], [pattern_name or 'Pattern'], phi, metric, component,
+                             options, ax=ax, colors=colors, title=title)
+
+
+# ------------------------------------------------------ coverage distribution
+
+def plot_coverage_ccdf(patterns, labels, frequencies=None, component='e_co', options=None,
+                       ax=None, colors=None, title: Optional[str] = None):
+    """
+    The coverage curve: the percentage of the coverage region with gain at
+    or above each level, one trace per selected frequency (and pattern).
+    """
+    import farfield_spherical as ffs
+    from .plotting import set_trace_name
+
+    if ax is None:
+        ax = Figure(figsize=(10, 6)).add_subplot(111)
+    region = ffs.region_from_dict(_options(options)['coverage_region'])
+    multi = len(patterns) > 1
+    legend = []
+    for k, (pattern, name) in enumerate(zip(patterns, labels)):
+        freq_idx = _freq_indices(pattern, frequencies)
+        palette = _line_colors(colors, len(patterns) if multi else len(freq_idx))
+        for j, fi in enumerate(freq_idx):
+            f = float(pattern.frequencies[fi])
+            levels, fraction = ffs.gain_ccdf(pattern, region, f, component)
+            where = f"{f / 1e6:.1f} MHz"
+            trace = f"{name}: {where}" if multi else where
+            label = (name if j == 0 else '_nolegend_') if multi else where
+            line = ax.step(levels, 100.0 * fraction, where='post',
+                           color=palette[k if multi else j], label=label, gid=name)[0]
+            set_trace_name(line, trace)
+    comp = {'e_co': 'co-pol', 'e_cx': 'cross-pol', 'e_theta': 'E-θ', 'e_phi': 'E-φ',
+            'total': 'total'}.get(component, component)
+    ax.set_xlabel(f'Gain, {comp} (dBi)')
+    ax.set_ylabel('Region at or above gain (%)')
+    ax.set_ylim(-2, 102)
+    ax.set_title(title or f"Coverage: {region.describe()}")
+    ax.grid(True, alpha=0.3)
+    if ax.get_lines():
+        ax.legend(loc='best')
     return ax

@@ -29,7 +29,8 @@ def finish_layout(fig):
 
 def _component_values(pattern, component, value_type, frequency_indices, unwrap_phase=True):
     """
-    dB gain, phase in degrees, or axial ratio for the selected frequencies only.
+    dB gain, phase in degrees, axial ratio (dB) or group delay (ns, from
+    the phase slope across all frequencies) for the selected frequencies only.
 
     Returns an array shaped like the full (frequency, theta, phi) cube so that
     callers can keep indexing it with the pattern's own frequency indices, but
@@ -57,6 +58,11 @@ def _component_values(pattern, component, value_type, frequency_indices, unwrap_
         out[freq_idx] = _axial_ratio_db(right, left)
         return out
 
+    if value_type == 'group_delay':
+        from farfield_spherical import group_delay
+        out[freq_idx] = group_delay(pattern, component)[freq_idx] * 1e9     # ns
+        return out
+
     field = pattern.data[component].values[freq_idx]
     if value_type == 'phase':
         phase = np.angle(field)
@@ -80,8 +86,10 @@ def _line_colors(colors, count):
 
 CROSS_COMPONENT = {'e_co': 'e_cx', 'e_cx': 'e_co', 'e_theta': 'e_phi', 'e_phi': 'e_theta'}
 
-VALUE_LABELS = {'gain': 'Gain (dBi)', 'phase': 'Phase (degrees)', 'axial_ratio': 'Axial Ratio (dB)'}
-VALUE_PREFIX = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'AR'}
+VALUE_TYPES = ('gain', 'phase', 'axial_ratio', 'group_delay')
+VALUE_LABELS = {'gain': 'Gain (dBi)', 'phase': 'Phase (degrees)', 'axial_ratio': 'Axial Ratio (dB)',
+                'group_delay': 'Group Delay (ns)'}
+VALUE_PREFIX = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'AR', 'group_delay': 'Group Delay'}
 
 
 def _axial_ratio_db(right, left):
@@ -107,6 +115,72 @@ def trace_name(line) -> str:
         return name
     label = line.get_label() or ''
     return '' if label.startswith('_') else label
+
+
+def _draw_contours(ax, x, y, data, absolute_levels):
+    """Contour lines at the requested levels, labelled as entered (dB below peak or value)."""
+    levels, values, relative = absolute_levels
+    finite = np.isfinite(data)
+    if not finite.any():
+        return
+    lo, hi = np.nanmin(data[finite]), np.nanmax(data[finite])
+    keep = [(lv, v) for lv, v in zip(levels, values) if lo < v < hi]
+    if not keep:
+        return
+    cs = ax.contour(x, y, np.ma.masked_invalid(data), levels=[v for _l, v in keep],
+                    colors='black', linewidths=0.9)
+    names = {v: (f"{lv:g} dB" if relative else f"{lv:g}") for lv, v in keep}
+    ax.clabel(cs, fmt=lambda v: names.get(v, f"{v:g}"), fontsize=8, inline=True)
+
+
+def _plot_map_cartesian(ax, fig_size, theta, phi, data, projection, value_type, cmap, vmin,
+                        vmax, title, colorbar, units, cbar_label, absolute_levels, region):
+    """The 2D map on Cartesian axes in a theta-phi, u-v or az/el projection."""
+    from farfield_spherical import resample_to_projection
+    from farfield_spherical.projections import azel_to_theta_phi, uv_to_theta_phi
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=fig_size)
+    else:
+        fig = ax.figure
+        if ax.name == 'polar':
+            raise ValueError("A Cartesian map projection needs a plain (non-polar) axes")
+
+    # Unique phi in [0, 360), as the sided grid may repeat 0 and 360
+    phi_mod = np.mod(np.asarray(phi, float), 360.0)
+    phi_u, idx = np.unique(np.round(phi_mod, 9), return_index=True)
+    data = np.asarray(data, float)[:, idx]
+    method = 'nearest' if value_type == 'phase' else 'linear'
+    x, y, grid, x_label, y_label = resample_to_projection(theta, phi_u, data, projection,
+                                                          method=method)
+    im = ax.pcolormesh(x, y, grid, cmap=cmap, vmin=vmin, vmax=vmax, shading='auto',
+                       rasterized=True)
+    if absolute_levels is not None:
+        _draw_contours(ax, x, y, grid, absolute_levels)
+    if region is not None:
+        xx, yy = np.meshgrid(x, y)
+        if projection == 'uv':
+            t, p = uv_to_theta_phi(xx, yy)
+        elif projection == 'azel':
+            t, p = azel_to_theta_phi(xx, yy)
+        else:
+            t, p = yy, xx
+        with np.errstate(invalid='ignore'):
+            inside = np.where(np.isfinite(t), region.contains(np.nan_to_num(t), p), False)
+        ax.contour(x, y, inside.astype(float), levels=[0.5], colors='white', linewidths=1.5,
+                   linestyles='--')
+    ax.set_xlabel(x_label)
+    ax.set_ylabel(y_label)
+    if projection in ('uv', 'azel'):
+        ax.set_aspect('equal')
+    ax.set_title(title)
+    cbar = None
+    if colorbar:
+        cbar = fig.colorbar(im, ax=ax, shrink=0.8, pad=0.03, format='%.1f')
+        cbar.set_label(cbar_label)
+        cbar.ax.tick_params(labelsize=9)
+    finish_layout(fig)
+    return fig, cbar
 
 
 def statistic_reduce(stack, value_type: str, statistic: str,
@@ -182,7 +256,8 @@ def frequency_response(pattern, theta=None, phi=None, component: str = 'e_co',
         theta, phi: angle or list of angles in degrees; every theta is taken
             in every phi cut, at the nearest grid point
         component: 'e_co', 'e_cx', 'e_theta' or 'e_phi' (ignored for axial ratio)
-        value_type: 'gain' (dBi), 'phase' (degrees) or 'axial_ratio' (dB)
+        value_type: 'gain' (dBi), 'phase' (degrees), 'axial_ratio' (dB) or
+            'group_delay' (ns)
         unwrap_phase: unwrap the phase along frequency
 
     Returns:
@@ -204,6 +279,11 @@ def frequency_response(pattern, theta=None, phi=None, component: str = 'e_co',
                                                  pattern.data.e_theta.values[:, ti, pj],
                                                  pattern.data.e_phi.values[:, ti, pj])
             values = _axial_ratio_db(right, left)
+        elif value_type == 'group_delay':
+            if len(pattern.frequencies) < 2:
+                raise ValueError("Group delay needs at least two frequencies")
+            phase = np.unwrap(np.angle(pattern.data[component].values[:, ti, pj]))
+            values = -np.gradient(phase, np.asarray(pattern.frequencies, float)) / (2 * np.pi) * 1e9
         else:
             field = pattern.data[component].values[:, ti, pj]
             if value_type == 'phase':
@@ -407,6 +487,12 @@ def plot_pattern_cut(
                    if show_cross_pol else None)
         y_label = 'Phase (degrees)'
         plot_prefix = 'Phase'
+    elif value_type == 'group_delay':
+        data_co = _component_values(pattern, main_component, 'group_delay', frequency_indices)
+        data_cx = (_component_values(pattern, cross_component, 'group_delay', frequency_indices)
+                   if show_cross_pol else None)
+        y_label = VALUE_LABELS['group_delay']
+        plot_prefix = 'Group Delay'
     else:  # Default to gain
         data_co = _component_values(pattern, main_component, 'gain', frequency_indices)
         data_cx = _component_values(pattern, cross_component, 'gain', frequency_indices) if show_cross_pol else None
@@ -703,7 +789,7 @@ def plot_multiple_patterns(
     # cursors and markers can address it.
     main = component if component in CROSS_COMPONENT else 'e_co'
     cross = CROSS_COMPONENT[main]
-    if value_type not in ('gain', 'phase', 'axial_ratio'):
+    if value_type not in VALUE_TYPES:
         raise ValueError(f"Invalid value_type: {value_type}")
     with_cross = show_cross_pol and value_type != 'axial_ratio'
     for pattern, label, color, freq, phi in zip(patterns, labels, colors, frequencies, phi_angles):
@@ -754,13 +840,7 @@ def plot_multiple_patterns(
 
     # Set plot labels and grid
     ax.set_xlabel('Theta (degrees)')
-    
-    if value_type == 'gain':
-        ax.set_ylabel('Gain (dBi)')
-    elif value_type == 'phase':
-        ax.set_ylabel('Phase (degrees)')
-    elif value_type == 'axial_ratio':
-        ax.set_ylabel('Axial Ratio (dB)')
+    ax.set_ylabel(VALUE_LABELS.get(value_type, VALUE_LABELS['gain']))
         
     # Set title if provided
     if title:
@@ -1075,7 +1155,7 @@ def plot_pattern_statistics(
         phi_angles = all_phi[phi_indices]
 
         # Extract data based on value_type
-        if value_type not in ('gain', 'phase', 'axial_ratio'):
+        if value_type not in VALUE_TYPES:
             raise ValueError(f"Invalid value_type: {value_type}")
         # Shape: [theta, phi]; only the selected frequency is converted
         data = _component_values(pattern, component, value_type, [freq_idx])[freq_idx]
@@ -1110,6 +1190,9 @@ def plot_pattern_statistics(
             data = pattern.get_phase(component, unwrapped=True)[:, :, phi_idx]
         elif value_type == 'axial_ratio':
             data = pattern.get_axial_ratio()[:, :, phi_idx]
+        elif value_type == 'group_delay':
+            all_idx = list(range(len(frequencies)))
+            data = _component_values(pattern, component, 'group_delay', all_idx)[:, :, phi_idx]
         else:
             raise ValueError(f"Invalid value_type: {value_type}")
             
@@ -1221,7 +1304,9 @@ def plot_pattern_statistics(
         y_label = f'{component.lower()} Phase (degrees)'
     elif value_type == 'axial_ratio':
         y_label = 'Axial Ratio (dB)'
-    
+    elif value_type == 'group_delay':
+        y_label = f'{component.lower()} Group Delay (ns)'
+
     ax.set_ylabel(y_label)
     
     # Create title if not provided
@@ -1581,6 +1666,9 @@ def plot_pattern_2d_polar(
     cmap: str = 'turbo',
     statistic: Optional[str] = None,
     percentile_range: Tuple[float, float] = (25, 75),
+    projection: str = 'polar',
+    contour_levels: Optional[List[float]] = None,
+    region: Optional[Any] = None,
 ) -> Tuple[plt.Figure, Optional[Any]]:
     """
     Create a 2D color plot of the antenna pattern using polar projection.
@@ -1591,6 +1679,14 @@ def plot_pattern_2d_polar(
     power, as in plot_pattern_statistics), 'std' (the standard deviation)
     or 'percentile' (the spread between the two percentiles of
     ``percentile_range``).
+
+    ``projection`` is 'polar' (theta radial, on polar axes) or one of the
+    Cartesian maps 'theta_phi', 'uv' (sine space, front hemisphere) or
+    'azel' (see farfield_spherical.projections); the Cartesian maps need a
+    plain axes. ``contour_levels`` draws contour lines: for gain they are
+    dB relative to the map's peak (e.g. [-3, -10]), otherwise values.
+    ``region`` (a farfield_spherical region or its dict) outlines a
+    coverage region on the map.
     
     Automatically detects if pattern data is in 'central' format (common for antenna
     measurements) and temporarily converts to 'sided' format for proper 2D polar 
@@ -1626,7 +1722,7 @@ def plot_pattern_2d_polar(
     if component not in valid_components:
         raise ValueError(f"Invalid component: {component}. Must be one of {valid_components}")
     
-    valid_value_types = ['gain', 'phase', 'axial_ratio']  
+    valid_value_types = list(VALUE_TYPES)
     if value_type not in valid_value_types:
         raise ValueError(f"Invalid value_type: {value_type}. Must be one of {valid_value_types}")
     
@@ -1695,13 +1791,21 @@ def plot_pattern_2d_polar(
         units = 'degrees'
         comp_label = component.replace('_', '-').upper()
         default_title = f'{comp_label} Phase at {selected_frequency/1e9:.2f} GHz'
+    elif value_type == 'group_delay':
+        data_3d = _component_values(plot_pattern, component, 'group_delay',
+                                     list(range(len(frequencies))))
+        plot_data = data_3d[freq_idx, :, :]
+        units = 'ns'
+        comp_label = component.replace('_', '-').upper()
+        default_title = f'{comp_label} Group Delay at {selected_frequency/1e9:.2f} GHz'
 
     spread = False
     if statistic is not None:
         stack = np.asarray(data_3d[stat_idx, :, :], dtype=float)
         plot_data, stat_name, spread = statistic_reduce(stack, value_type, statistic,
                                                         percentile_range)
-        what = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'Axial Ratio'}[value_type]
+        what = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'Axial Ratio',
+                'group_delay': 'Group Delay'}[value_type]
         lo, hi = frequencies[stat_idx[0]] / 1e9, frequencies[stat_idx[-1]] / 1e9
         default_title = (f"{stat_name} {what} across {len(stat_idx)} frequencies "
                          f"({lo:.2f}–{hi:.2f} GHz)")
@@ -1718,6 +1822,25 @@ def plot_pattern_2d_polar(
         boresight_idx = np.argmin(np.abs(theta_angles))
         ref_phase = plot_data[boresight_idx, 0]  # Boresight theta, first phi
         plot_data = plot_data - ref_phase
+
+    plot_data = np.asarray(plot_data, dtype=float)
+    if region is not None and isinstance(region, dict):
+        from farfield_spherical import region_from_dict
+        region = region_from_dict(region)
+    absolute_levels = None
+    if contour_levels:
+        levels = sorted(float(v) for v in contour_levels)
+        relative = value_type == 'gain' and not spread
+        base = float(np.nanmax(plot_data[np.isfinite(plot_data)])) if relative else 0.0
+        absolute_levels = (levels, [base + v for v in levels], relative)
+
+    if projection != 'polar':
+        return _plot_map_cartesian(
+            ax, fig_size, theta_angles, phi_angles, plot_data, projection, value_type,
+            cmap, vmin, vmax, title or default_title, colorbar, units,
+            f'{value_type_label} ({units})' if statistic is not None else
+            f"{VALUE_PREFIX.get(value_type, value_type).replace('AR', 'Axial ratio')} ({units})",
+            absolute_levels, region)
 
     # Ensure phi_angles are sorted and data columns match the sorted order
     phi_sort_idx = np.argsort(phi_angles)
@@ -1787,6 +1910,13 @@ def plot_pattern_2d_polar(
                        cmap=cmap, vmin=vmin, vmax=vmax, shading='auto',
                        edgecolors='face', linewidth=0, rasterized=True)
     
+    if absolute_levels is not None:
+        _draw_contours(ax, phi_mesh.T, theta_mesh.T, plot_data_wrapped.T, absolute_levels)
+    if region is not None:
+        inside = region.contains(theta_mesh, np.degrees(phi_mesh)).astype(float)
+        ax.contour(phi_mesh.T, theta_mesh.T, inside.T, levels=[0.5], colors='white',
+                   linewidths=1.5, linestyles='--')
+
     # Configure polar plot
     ax.set_theta_zero_location('N')  # Put phi=0 at top
     ax.set_theta_direction(-1)       # Clockwise phi direction (standard antenna convention)
@@ -1810,7 +1940,7 @@ def plot_pattern_2d_polar(
         if statistic is not None:
             cbar.set_label(f'{value_type_label} ({units})')
         else:
-            cbar.set_label(f'{value_type.capitalize()} ({units})')
+            cbar.set_label(f"{VALUE_PREFIX.get(value_type, value_type).replace('AR', 'Axial ratio')} ({units})")
         cbar.ax.tick_params(labelsize=9)
     
     # Adjust layout

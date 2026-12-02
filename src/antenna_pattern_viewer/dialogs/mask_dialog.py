@@ -16,11 +16,11 @@ from PyQt6.QtWidgets import (
 )
 
 from ..spec_mask import (DEFAULT_COLORS, MASK_KINDS, SpecMask, masks_from_json,
-                         masks_to_json, read_mask_csv)
+                         masks_to_json, read_mask_csv, MASK_AXES)
 
 
 class MaskPointsDialog(QDialog):
-    """Edit one mask: name, kind, mirror, and its (theta, value) points."""
+    """Edit one mask: name, kind, axis, mirror, and its (x, value) points."""
 
     def __init__(self, mask: SpecMask, parent=None):
         super().__init__(parent)
@@ -34,21 +34,29 @@ class MaskPointsDialog(QDialog):
         self.kind_combo = QComboBox()
         self.kind_combo.addItems(["upper (trace must stay below)", "lower (trace must stay above)"])
         self.kind_combo.setCurrentIndex(MASK_KINDS.index(mask.kind))
+        self.axis_combo = QComboBox()
+        for key, label in MASK_AXES.items():
+            self.axis_combo.addItem(label, key)
+        self.axis_combo.setCurrentIndex(max(self.axis_combo.findData(mask.axis), 0))
+        self.axis_combo.setToolTip("The mask is drawn on plots against this axis")
         self.mirror_check = QCheckBox("Mirror about θ = 0")
         self.mirror_check.setChecked(mask.mirror)
         form.addRow("Name:", self.name_edit)
         form.addRow("Kind:", self.kind_combo)
+        form.addRow("Against:", self.axis_combo)
         form.addRow("", self.mirror_check)
         layout.addLayout(form)
 
-        hint = QLabel("One row per breakpoint: θ in degrees and the limit value. "
-                      "Rows are sorted by θ when applied.")
+        hint = QLabel("One row per breakpoint: x (θ in degrees, or frequency in MHz) and the "
+                      "limit value. Rows are sorted by x when applied.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #666;")
         layout.addWidget(hint)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["θ (deg)", "Value"])
+        self.table.setHorizontalHeaderLabels([MASK_AXES[mask.axis], "Value"])
+        self.axis_combo.currentIndexChanged.connect(self._axis_changed)
+        self.mirror_check.setEnabled(mask.axis == 'theta')
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for theta, value in mask.points:
             self._add_row(theta, value)
@@ -69,6 +77,13 @@ class MaskPointsDialog(QDialog):
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _axis_changed(self):
+        axis = self.axis_combo.currentData()
+        self.table.setHorizontalHeaderLabels([MASK_AXES[axis], "Value"])
+        self.mirror_check.setEnabled(axis == 'theta')
+        if axis != 'theta':
+            self.mirror_check.setChecked(False)
 
     def _add_row(self, theta, value):
         r = self.table.rowCount()
@@ -102,7 +117,8 @@ class MaskPointsDialog(QDialog):
             return
         self._mask.name = self.name_edit.text().strip() or self._mask.name
         self._mask.kind = MASK_KINDS[self.kind_combo.currentIndex()]
-        self._mask.mirror = self.mirror_check.isChecked()
+        self._mask.axis = self.axis_combo.currentData()
+        self._mask.mirror = self.mirror_check.isChecked() and self._mask.axis == 'theta'
         self._mask.points = pts
         self.accept()
 
@@ -113,7 +129,8 @@ class MaskPointsDialog(QDialog):
 class MaskDialog(QDialog):
     masks_changed = pyqtSignal(object)      # list of SpecMask
 
-    COLUMNS = ("Name", "Kind", "Points", "Mirror", "Colour", "Visible")
+    COLUMNS = ("Name", "Kind", "Against", "Points", "Mirror", "Colour", "Visible")
+    C_NAME, C_KIND, C_AXIS, C_POINTS, C_MIRROR, C_COLOR, C_VISIBLE = range(7)
 
     def __init__(self, masks: List[SpecMask], parent=None):
         super().__init__(parent)
@@ -123,6 +140,8 @@ class MaskDialog(QDialog):
         self.setMinimumSize(520, 320)
         self._masks: List[SpecMask] = [SpecMask.from_dict(m.to_dict()) for m in masks]
         self._updating = False
+        self._x_axis = 'theta'
+        self._xlim = None
         self._build_ui()
         self._fill()
 
@@ -145,7 +164,8 @@ class MaskDialog(QDialog):
 
         row = QHBoxLayout()
         self.import_btn = QPushButton("Import CSV…")
-        self.import_btn.setToolTip("Two columns: theta in degrees, value. Header optional.")
+        self.import_btn.setToolTip("Two columns: x (theta in degrees, or frequency in MHz for a mask "
+                                   "against frequency) and value. Header optional.")
         self.add_btn = QPushButton("Add points…")
         self.edit_btn = QPushButton("Edit…")
         self.remove_btn = QPushButton("Remove")
@@ -175,6 +195,11 @@ class MaskDialog(QDialog):
         self._masks = [SpecMask.from_dict(m.to_dict()) for m in masks]
         self._fill()
 
+    def set_context(self, x_axis: str, xlim=None):
+        """The plot's x axis and x range: new masks are made against it."""
+        self._x_axis = x_axis if x_axis in MASK_AXES else 'theta'
+        self._xlim = xlim
+
     def _emit(self):
         self.masks_changed.emit(self.masks())
 
@@ -183,24 +208,28 @@ class MaskDialog(QDialog):
         try:
             self.table.setRowCount(len(self._masks))
             for r, mask in enumerate(self._masks):
-                cells = [mask.name, mask.kind, str(len(mask.points))]
+                cells = [mask.name, mask.kind, MASK_AXES[mask.axis].split(' ')[0],
+                         str(len(mask.points))]
                 for c, text in enumerate(cells):
                     item = QTableWidgetItem(text)
-                    if c != 0:
+                    if c != self.C_NAME:
                         item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.table.setItem(r, c, item)
                 mirror = QTableWidgetItem()
-                mirror.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
+                flags = Qt.ItemFlag.ItemIsUserCheckable
+                if mask.axis == 'theta':
+                    flags |= Qt.ItemFlag.ItemIsEnabled
+                mirror.setFlags(flags)
                 mirror.setCheckState(Qt.CheckState.Checked if mask.mirror else Qt.CheckState.Unchecked)
-                self.table.setItem(r, 3, mirror)
+                self.table.setItem(r, self.C_MIRROR, mirror)
                 colour = QTableWidgetItem(mask.color)
                 colour.setFlags(colour.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 colour.setBackground(QColor(mask.color))
-                self.table.setItem(r, 4, colour)
+                self.table.setItem(r, self.C_COLOR, colour)
                 visible = QTableWidgetItem()
                 visible.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
                 visible.setCheckState(Qt.CheckState.Checked if mask.visible else Qt.CheckState.Unchecked)
-                self.table.setItem(r, 5, visible)
+                self.table.setItem(r, self.C_VISIBLE, visible)
         finally:
             self._updating = False
 
@@ -214,7 +243,7 @@ class MaskDialog(QDialog):
         if not path:
             return
         try:
-            mask = read_mask_csv(path)
+            mask = read_mask_csv(path, axis=self._x_axis)
         except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Import Failed", str(e))
             return
@@ -227,8 +256,15 @@ class MaskDialog(QDialog):
         self._emit()
 
     def _add_points(self):
-        mask = SpecMask(name=f"Mask {len(self._masks) + 1}", color=self._next_color(),
-                        points=[(0.0, 0.0), (30.0, -20.0), (90.0, -30.0)])
+        if self._x_axis == 'frequency':
+            lo, hi = self._xlim if self._xlim else (8000.0, 12000.0)
+            # A minimum gain across the band on screen
+            mask = SpecMask(name=f"Mask {len(self._masks) + 1}", color=self._next_color(),
+                            kind='lower', axis='frequency',
+                            points=[(round(lo, 1), 0.0), (round(hi, 1), 0.0)])
+        else:
+            mask = SpecMask(name=f"Mask {len(self._masks) + 1}", color=self._next_color(),
+                            points=[(0.0, 0.0), (30.0, -20.0), (90.0, -30.0)])
         editor = MaskPointsDialog(mask, self)
         if editor.exec() != QDialog.DialogCode.Accepted:
             return
@@ -283,11 +319,11 @@ class MaskDialog(QDialog):
             return
         mask = self._masks[row]
         item = self.table.item(row, col)
-        if col == 0:
+        if col == self.C_NAME:
             mask.name = item.text().strip() or mask.name
-        elif col == 3:
-            mask.mirror = item.checkState() == Qt.CheckState.Checked
-        elif col == 5:
+        elif col == self.C_MIRROR:
+            mask.mirror = item.checkState() == Qt.CheckState.Checked and mask.axis == 'theta'
+        elif col == self.C_VISIBLE:
             mask.visible = item.checkState() == Qt.CheckState.Checked
         else:
             return
@@ -296,12 +332,12 @@ class MaskDialog(QDialog):
     def _cell_double_clicked(self, row, col):
         if row >= len(self._masks):
             return
-        if col == 4:
+        if col == self.C_COLOR:
             color = QColorDialog.getColor(QColor(self._masks[row].color), self, "Mask colour")
             if color.isValid():
                 self._masks[row].color = color.name()
                 self._fill()
                 self._emit()
-        elif col in (1, 2):
+        elif col in (self.C_KIND, self.C_AXIS, self.C_POINTS):
             self.table.setCurrentCell(row, col)
             self._edit_current()

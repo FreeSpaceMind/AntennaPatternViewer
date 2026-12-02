@@ -7,8 +7,11 @@ multiples, ...) drawn against an independent variable, the *x axis*:
 - ``theta``: the classic pattern cut. Traces are the selected
   frequencies x phi cuts, plotted against theta.
 - ``frequency``: the response in fixed directions. Traces are the selected
-  theta x phi directions, plotted against frequency. The cut-metric sweep
-  (peak gain, HPBW, ... against frequency) lives here too.
+  theta x phi directions, plotted against frequency. The metric sweep (cut
+  metrics such as HPBW, and whole-pattern metrics such as directivity,
+  feed efficiencies and coverage statistics) lives here too.
+- ``gain``: the coverage distribution, the share of a coverage region at
+  or above each gain level, one trace per selected frequency.
 
 Every view has its own key. The key is what the ``plot_type`` view
 parameter holds, and what plot styles, remembered axis limits and session
@@ -25,10 +28,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-X_AXES: Dict[str, str] = {'theta': 'Theta', 'frequency': 'Frequency'}
+X_AXES: Dict[str, str] = {'theta': 'Theta', 'frequency': 'Frequency', 'gain': 'Gain level'}
 
 # Axis label and the unit the x values are drawn in
-X_AXIS_LABELS: Dict[str, str] = {'theta': 'Theta (degrees)', 'frequency': 'Frequency (MHz)'}
+X_AXIS_LABELS: Dict[str, str] = {'theta': 'Theta (degrees)', 'frequency': 'Frequency (MHz)',
+                                  'gain': 'Gain (dBi)'}
 
 
 @dataclass(frozen=True)
@@ -36,12 +40,13 @@ class PlotView:
     key: str                    # plot_type value; style, limit and session key
     name: str                   # shown in the View panel's Format combo
     x_axis: str                 # 'theta' or 'frequency'
-    layout: str                 # 'cut', '2d_polar', 'polar_cut', 'amp_phase', 'small_multiples', 'sweep'
+    layout: str                 # 'cut', '2d_polar', 'polar_cut', 'amp_phase', 'small_multiples',
+                                # 'sweep', 'ccdf'
     polar: bool = False         # draws on polar axes
     multi_axes: bool = False    # creates its own axes
     markers: bool = False       # the marker table (point, max/min, beam analysis on theta)
     cursors: bool = True        # data tips and A/B cursors
-    masks: bool = False         # specification masks (defined against theta)
+    masks: bool = False         # specification masks (each against theta or frequency)
     statistics: bool = False    # the Statistics group replaces the traces
     comparison: bool = False    # comparison patterns are overlaid
 
@@ -66,15 +71,19 @@ VIEWS: Dict[str, PlotView] = {view.key: view for view in (
              multi_axes=True, markers=True, masks=True),
     # --- against frequency
     PlotView('freq_cut', 'Frequency Response', 'frequency', 'cut',
-             markers=True, statistics=True, comparison=True),
+             markers=True, masks=True, statistics=True, comparison=True),
     PlotView('freq_amp_phase', 'Amplitude + Phase', 'frequency', 'amp_phase',
-             multi_axes=True, markers=True),
+             multi_axes=True, markers=True, masks=True),
     PlotView('freq_small_multiples', 'Small Multiples', 'frequency', 'small_multiples',
-             multi_axes=True, markers=True),
-    PlotView('sweep', 'Cut Metrics', 'frequency', 'sweep', markers=True),
+             multi_axes=True, markers=True, masks=True),
+    PlotView('sweep', 'Metrics', 'frequency', 'sweep', markers=True, comparison=True),
+    # --- against gain level
+    PlotView('coverage_ccdf', 'Coverage Distribution', 'gain', 'ccdf',
+             markers=True, comparison=True),
 )}
 
-DEFAULT_VIEW: Dict[str, str] = {'theta': '1d_cut', 'frequency': 'freq_cut'}
+DEFAULT_VIEW: Dict[str, str] = {'theta': '1d_cut', 'frequency': 'freq_cut',
+                                'gain': 'coverage_ccdf'}
 
 
 def get_view(key: Optional[str]) -> PlotView:
