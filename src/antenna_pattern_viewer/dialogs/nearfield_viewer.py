@@ -56,7 +56,7 @@ class NearFieldViewer(QDialog):
         layout.addLayout(controls_layout)
         
         # Matplotlib figure
-        self.figure = Figure(figsize=(8, 6))
+        self.figure = Figure(figsize=(8, 6), dpi=100)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         

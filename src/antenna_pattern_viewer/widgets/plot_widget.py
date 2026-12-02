@@ -15,7 +15,7 @@ from typing import Tuple, Optional, Any
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QCheckBox,
                              QLineEdit, QLabel, QFileDialog, QMessageBox)
 from pathlib import Path
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import pyqtSignal, QSize
 
 from ..plotting import plot_pattern_cut, plot_pattern_2d_polar, plot_multiple_patterns
 from ..plot_style import PlotStyle, apply_style, cycle_colors, series_labels
@@ -37,6 +37,9 @@ logger = logging.getLogger(__name__)
 
 class PlotWidget(QWidget):
     """Widget containing matplotlib canvas and plot formatting controls."""
+
+    # A plot request that could not be drawn: the reason, for a status bar
+    error_occurred = pyqtSignal(str)
 
     # What each plot format supports comes from the view registry
     # (plot_views), so a new view needs no edits here.
@@ -77,6 +80,9 @@ class PlotWidget(QWidget):
         # plus map_projection, contours, contour_levels, show_region)
         self.current_options = {}
         self.current_limits_key = '1d_cut'
+        # The last plot request that drew, redrawn when a new one fails
+        self._last_good = None
+        self._restoring = False
         self.current_pattern_name = None
         self.marker_config = MarkerConfig()
         self.markers_dialog = None
@@ -97,162 +103,178 @@ class PlotWidget(QWidget):
         self.setup_ui()
         
     def setup_ui(self):
-        """Setup the plot widget UI."""
+        """
+        Canvas with one toolbar row above it (wrapping on a narrow window):
+        matplotlib navigation | display toggles | tools (markers, cursors,
+        masks) | Axes (limit fields and Reset Scale, in a popover) | Export
+        menu | Style. An error banner sits between the toolbar and the canvas;
+        the readouts go under the canvas unless detach_readouts() moves them.
+        """
+        from PyQt6.QtWidgets import (QFrame, QGridLayout, QMenu, QToolButton,
+                                     QWidgetAction)
+        from .flow_layout import FlowLayout
+
         layout = QVBoxLayout()
-        
-        # Create matplotlib figure and canvas
-        # A layout engine re-runs on every draw, so titles and labels are
-        # not clipped when a style makes them larger or a format adds panels.
-        self.figure = Figure(figsize=(10, 6), layout='tight')
+        layout.setSpacing(2)
+
+        # The on-screen DPI is pinned: Qt scales for high-DPI screens itself,
+        # and a site or user matplotlibrc with a large figure.dpi would
+        # otherwise draw every label at that multiple. Exports set their own.
+        self.figure = Figure(figsize=(10, 6), dpi=100, layout='tight')
         self.canvas = FigureCanvas(self.figure)
         self.toolbar = NavigationToolbar(self.canvas, self)
-        
-        # Plot formatting controls
-        format_layout = QHBoxLayout()
-        
-        # Grid checkbox
+        self.toolbar.setIconSize(QSize(20, 20))
+
+        bar = QWidget()
+        flow = FlowLayout(bar, spacing=6)
+        flow.addWidget(self.toolbar)
+
+        def separator():
+            line = QFrame()
+            line.setFrameShape(QFrame.Shape.VLine)
+            line.setFrameShadow(QFrame.Shadow.Sunken)
+            line.setFixedHeight(22)
+            flow.addWidget(line)
+
+        # --- display toggles
+        separator()
         self.grid_check = QCheckBox("Grid")
         self.grid_check.setChecked(True)
         self.grid_check.toggled.connect(self.update_plot_formatting)
-        format_layout.addWidget(self.grid_check)
-        
-        # Legend/Colorbar checkbox
         self.legend_colorbar_check = QCheckBox("Legend")
         self.legend_colorbar_check.setChecked(True)
         self.legend_colorbar_check.toggled.connect(self.update_plot_formatting)
-        format_layout.addWidget(self.legend_colorbar_check)
-
-        # Normalize Checkbox
         self.normalize_check = QCheckBox("Normalize")
-        self.normalize_check.setChecked(False)
-        # toggled() passes the checkbox state, which would land in
-        # preserve_limits. Normalizing changes the y scale, so the old limits
-        # must not be kept.
+        # toggled() passes the state, which would land in preserve_limits;
+        # normalizing changes the y scale, so old limits must not be kept.
         self.normalize_check.toggled.connect(
             lambda _checked: self.replot_current_data(preserve_limits=False))
-        format_layout.addWidget(self.normalize_check)
-
-        # Smooth checkbox (for 2D plots - bicubic interpolation)
         self.smooth_check = QCheckBox("Smooth")
-        self.smooth_check.setChecked(False)
+        self.smooth_check.setToolTip("Bicubic interpolation of the polar map")
         self.smooth_check.toggled.connect(
             lambda _checked: self.replot_current_data(preserve_limits=True))
-        self.smooth_check.setVisible(False)  # Initially hidden, shown only for 2D plots
-        format_layout.addWidget(self.smooth_check)
+        self.smooth_check.setVisible(False)
+        for w in (self.grid_check, self.legend_colorbar_check, self.normalize_check,
+                  self.smooth_check):
+            flow.addWidget(w)
 
-        # The marker table and cursors, on the Cartesian formats
+        # --- tools
+        separator()
         self.markers_check = QCheckBox("Markers")
         self.markers_check.setToolTip("Draw the markers in the marker table (points, maxima and "
                                       "minima on any trace, beam analysis on theta cuts); their "
-                                      "readings are listed under the plot")
+                                      "readings are listed in the readout")
         self.markers_check.toggled.connect(lambda _c: self.update_plot_formatting())
-        format_layout.addWidget(self.markers_check)
         self.markers_btn = QPushButton("…")
         self.markers_btn.setMaximumWidth(26)
         self.markers_btn.setToolTip("The marker table: add, edit and choose how each marker "
                                     "is shown")
         self.markers_btn.clicked.connect(self.open_markers_dialog)
-        format_layout.addWidget(self.markers_btn)
         self.cursors_check = QCheckBox("Cursors")
         self.cursors_check.setToolTip("Hover for a data tip; click to pin cursor A, click again "
                                       "for B and the difference; right-click clears")
         self.cursors_check.toggled.connect(self._on_cursors_toggled)
-        format_layout.addWidget(self.cursors_check)
+        self.masks_btn = QPushButton("Masks…")
+        self.masks_btn.setToolTip("Specification masks: import from CSV or define points; "
+                                  "violations are reported in the readout")
+        self.masks_btn.clicked.connect(self.open_mask_dialog)
+        for w in (self.markers_check, self.markers_btn, self.cursors_check, self.masks_btn):
+            flow.addWidget(w)
 
-        # X-axis/Phi limits
+        # --- axes: limit fields and Reset Scale in a popover
+        separator()
+        self.axes_btn = QToolButton()
+        self.axes_btn.setText("Axes")
+        self.axes_btn.setToolTip("Axis limits and Reset Scale")
+        self.axes_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.axes_panel = QWidget()
+        grid = QGridLayout(self.axes_panel)
+        grid.setContentsMargins(8, 8, 8, 8)
+
+        def limit_edit():
+            edit = QLineEdit()
+            edit.setPlaceholderText("Auto")
+            edit.setMaximumWidth(80)
+            edit.editingFinished.connect(self.update_plot_formatting)
+            edit.textChanged.connect(lambda _t: self._update_axes_button())
+            return edit
+
         self.x_phi_label = QLabel("X-axis:")
-        format_layout.addWidget(self.x_phi_label)
-        
-        self.x_phi_min_edit = QLineEdit()
-        self.x_phi_min_edit.setPlaceholderText("Auto")
-        self.x_phi_min_edit.setMaximumWidth(60)
-        self.x_phi_min_edit.editingFinished.connect(self.update_plot_formatting)
-        format_layout.addWidget(self.x_phi_min_edit)
-        
-        format_layout.addWidget(QLabel("to"))
-        
-        self.x_phi_max_edit = QLineEdit()
-        self.x_phi_max_edit.setPlaceholderText("Auto")
-        self.x_phi_max_edit.setMaximumWidth(60)
-        self.x_phi_max_edit.editingFinished.connect(self.update_plot_formatting)
-        format_layout.addWidget(self.x_phi_max_edit)
-        
-        # Y-axis/Theta limits
+        self.x_phi_min_edit, self.x_phi_max_edit = limit_edit(), limit_edit()
+        self.x_to_label = QLabel("to")
         self.y_theta_label = QLabel("Y-axis:")
-        format_layout.addWidget(self.y_theta_label)
-        
-        self.y_theta_min_edit = QLineEdit()
-        self.y_theta_min_edit.setPlaceholderText("Auto")
-        self.y_theta_min_edit.setMaximumWidth(60)
-        self.y_theta_min_edit.editingFinished.connect(self.update_plot_formatting)
-        format_layout.addWidget(self.y_theta_min_edit)
-        
-        format_layout.addWidget(QLabel("to"))
-        
-        self.y_theta_max_edit = QLineEdit()
-        self.y_theta_max_edit.setPlaceholderText("Auto")
-        self.y_theta_max_edit.setMaximumWidth(60)
-        self.y_theta_max_edit.editingFinished.connect(self.update_plot_formatting)
-        format_layout.addWidget(self.y_theta_max_edit)
-        
-        # Z-axis/Colorbar limits (for 2D plots only)
+        self.y_theta_min_edit, self.y_theta_max_edit = limit_edit(), limit_edit()
+        self.y_to_label = QLabel("to")
         self.z_label = QLabel("Z-axis:")
-        self.z_label.setVisible(False)
-        format_layout.addWidget(self.z_label)
-        
-        self.z_min_edit = QLineEdit()
-        self.z_min_edit.setPlaceholderText("Auto")
-        self.z_min_edit.setMaximumWidth(60)
-        self.z_min_edit.editingFinished.connect(self.update_plot_formatting)
-        self.z_min_edit.setVisible(False)
-        format_layout.addWidget(self.z_min_edit)
-        
+        self.z_min_edit, self.z_max_edit = limit_edit(), limit_edit()
         self.z_to_label = QLabel("to")
-        self.z_to_label.setVisible(False)
-        format_layout.addWidget(self.z_to_label)
-        
-        self.z_max_edit = QLineEdit()
-        self.z_max_edit.setPlaceholderText("Auto")
-        self.z_max_edit.setMaximumWidth(60)
-        self.z_max_edit.editingFinished.connect(self.update_plot_formatting)
-        self.z_max_edit.setVisible(False)
-        format_layout.addWidget(self.z_max_edit)
-
-        # Reset Scale button
+        rows = [(self.x_phi_label, self.x_phi_min_edit, self.x_to_label, self.x_phi_max_edit),
+                (self.y_theta_label, self.y_theta_min_edit, self.y_to_label, self.y_theta_max_edit),
+                (self.z_label, self.z_min_edit, self.z_to_label, self.z_max_edit)]
+        for r, row in enumerate(rows):
+            for c, w in enumerate(row):
+                grid.addWidget(w, r, c)
+        for w in (self.z_label, self.z_min_edit, self.z_to_label, self.z_max_edit):
+            w.setVisible(False)
         self.reset_scale_btn = QPushButton("Reset Scale")
+        self.reset_scale_btn.setToolTip("Forget the limits and fit the axes to the data")
         self.reset_scale_btn.clicked.connect(self.reset_scale)
-        format_layout.addWidget(self.reset_scale_btn)
+        grid.addWidget(self.reset_scale_btn, 3, 0, 1, 4)
+        axes_menu = QMenu(self.axes_btn)
+        action = QWidgetAction(axes_menu)
+        action.setDefaultWidget(self.axes_panel)
+        axes_menu.addAction(action)
+        self.axes_btn.setMenu(axes_menu)
+        flow.addWidget(self.axes_btn)
 
-        # Export what is on screen, which is the common ask after looking at a
-        # cut. The Export panel writes whole patterns, not the plotted curves.
-        self.export_curves_btn = QPushButton("Export Plot Data")
-        self.export_curves_btn.setToolTip(
-            "Write the plotted curves to CSV: one column of x values and one "
-            "column per trace, exactly as displayed")
-        self.export_curves_btn.clicked.connect(self.export_plotted_data)
-        format_layout.addWidget(self.export_curves_btn)
+        # --- export menu
+        self.export_btn = QToolButton()
+        self.export_btn.setText("Export")
+        self.export_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        export_menu = QMenu(self.export_btn)
+        export_menu.addAction("Figure…", self.export_figure)
+        export_menu.addAction("Plot data (CSV)…", self.export_plotted_data).setToolTip(
+            "The plotted curves, one x column and one y column per trace, as displayed")
+        export_menu.addAction("Marker readings (CSV)…", self.export_marker_readings)
+        self.export_btn.setMenu(export_menu)
+        self.export_curves_btn = self.export_btn       # the name the strip button had
+        flow.addWidget(self.export_btn)
 
-        # Everything about the plot's appearance lives in a floating dialog so
-        # the strip stays as it is.
         self.style_btn = QPushButton("Style…")
         self.style_btn.setToolTip("Titles, labels, fonts, legend, grid, ticks, line styles, "
                                   "per-trace colours and presets")
         self.style_btn.clicked.connect(self.open_style_dialog)
-        format_layout.addWidget(self.style_btn)
-        self.masks_btn = QPushButton("Masks…")
-        self.masks_btn.setToolTip("Specification masks: import from CSV or define points; "
-                                  "violations are reported under the plot")
-        self.masks_btn.clicked.connect(self.open_mask_dialog)
-        format_layout.addWidget(self.masks_btn)
+        flow.addWidget(self.style_btn)
 
-        format_layout.addStretch()
-        
-        # Readouts for markers, masks and cursors: a fixed-height, scrollable
-        # panel that can be collapsed, so many traces cannot crowd the plot.
+        # Error banner: why the last request could not be drawn
+        self.error_banner = QFrame()
+        self.error_banner.setStyleSheet("QFrame { background: #fff4ce; border: 1px solid #e0b000;"
+                                        " border-radius: 3px; }")
+        banner = QHBoxLayout(self.error_banner)
+        banner.setContentsMargins(8, 4, 4, 4)
+        self.error_label = QLabel("")
+        self.error_label.setWordWrap(True)
+        self.error_label.setStyleSheet("border: none; background: transparent;")
+        banner.addWidget(self.error_label, 1)
+        close = QToolButton()
+        close.setText("✕")
+        close.setAutoRaise(True)
+        close.setToolTip("Dismiss")
+        close.clicked.connect(lambda: self.error_banner.setVisible(False))
+        banner.addWidget(close)
+        self.error_banner.setVisible(False)
+
+        # Readouts for cursors and masks (text) and markers (table), with
+        # fixed heights so many traces cannot crowd the plot.
         self.readout_label = ReadoutPanel()
         self.readout_label.setVisible(False)
         self.marker_readout = MarkerReadout()
         self.marker_readout.setVisible(False)
+        self.readouts = QWidget()
+        readout_layout = QVBoxLayout(self.readouts)
+        readout_layout.setContentsMargins(0, 0, 0, 0)
+        readout_layout.addWidget(self.marker_readout)
+        readout_layout.addWidget(self.readout_label)
         self._marker_artists = []
         self._marker_text = ""
         self._marker_readings = []
@@ -261,20 +283,97 @@ class PlotWidget(QWidget):
                                      toolbar=self.toolbar)
         self.cursors.on_readout = self._on_cursor_readout
 
-        # Add to main layout
-        layout.addWidget(self.toolbar)
-        layout.addWidget(self.canvas)
-        layout.addLayout(format_layout)
-        layout.addWidget(self.marker_readout)
-        layout.addWidget(self.readout_label)
-        
+        layout.addWidget(bar)
+        layout.addWidget(self.error_banner)
+        layout.addWidget(self.canvas, 1)
+        layout.addWidget(self.readouts)
         self.setLayout(layout)
-        
-        # Store current plot format for control updates
+        self._layout = layout
+
         self.current_plot_format = '1d_cut'
         self.current_colorbar = None
 
-    
+    def detach_readouts(self) -> QWidget:
+        """
+        Take the readouts out from under the canvas and return them, for a
+        host that shows them elsewhere (the main window's Readout dock).
+        """
+        self._layout.removeWidget(self.readouts)
+        return self.readouts
+
+    def _update_axes_button(self):
+        """Mark the Axes button when any limit is set."""
+        fields = (self.x_phi_min_edit, self.x_phi_max_edit, self.y_theta_min_edit,
+                  self.y_theta_max_edit, self.z_min_edit, self.z_max_edit)
+        set_any = any(f.text().strip() for f in fields)
+        self.axes_btn.setText("Axes •" if set_any else "Axes")
+        self.axes_btn.setToolTip("Axis limits are set" if set_any else "Axis limits and Reset Scale")
+
+    def export_figure(self):
+        """Save the figure through the export dialog (format, size, DPI)."""
+        from ..dialogs.export_figure_dialog import ExportFigureDialog, save_figure
+
+        if not self.figure.axes:
+            QMessageBox.information(self, "Nothing to Export", "There is no plot to export.")
+            return
+        dialog = ExportFigureDialog(self.figure, self)
+        if dialog.exec() != ExportFigureDialog.DialogCode.Accepted:
+            return
+        try:
+            save_figure(self.figure, dialog.options())
+            self.canvas.draw_idle()
+        except Exception as e:
+            logger.exception("Figure export failed")
+            QMessageBox.critical(self, "Export Error", f"Failed to export the plot:\n{e}")
+
+    def export_marker_readings(self):
+        """Write the marker readout table to CSV."""
+        import csv
+        from .marker_readout import COLUMNS
+
+        rows = self.marker_readout.rows()
+        if not rows:
+            QMessageBox.information(self, "Nothing to Export",
+                                    "There are no marker readings. Turn Markers on first.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export Marker Readings", "markers.csv",
+                                              "CSV Files (*.csv);;All Files (*)")
+        if not path:
+            return
+        if not Path(path).suffix:
+            path = f"{path}.csv"
+        try:
+            with open(path, 'w', newline='', encoding='utf-8') as handle:
+                writer = csv.writer(handle)
+                writer.writerow(COLUMNS)
+                writer.writerows(rows)
+        except OSError as e:
+            QMessageBox.critical(self, "Export Failed", f"Could not write the file:\n{e}")
+
+    # ------------------------------------------------------------ errors
+    def _show_error(self, text: str):
+        self.error_label.setText(text)
+        self.error_banner.setVisible(True)
+        self.error_occurred.emit(text)
+
+    def _restore_last_good(self, kind: str, same) -> bool:
+        """
+        Redraw the last plot that worked, if it was of the same kind and
+        pattern; returns True when it did.
+        """
+        last = getattr(self, '_last_good', None)
+        if last is None or self._restoring or last[0] != kind or not same(last[1]):
+            return False
+        self._restoring = True
+        try:
+            if kind == 'plot':
+                self.update_plot(**last[1])
+            else:
+                self.update_comparison_plot(**last[1])
+        finally:
+            self._restoring = False
+        return True
+
     def update_plot(self, pattern, frequencies, phi_angles, value_type,
                     show_cross_pol, unwrap_phase, plot_format, component,
                     statistics_enabled=False, show_range=True,
@@ -303,8 +402,11 @@ class PlotWidget(QWidget):
                 coverage_region, coverage_threshold (metrics and coverage),
                 map_projection, contours, contour_levels, show_region (2D map)
         """
+        call = {k: v for k, v in locals().items() if k != 'self'}
         import numpy as np
         from ..plotting import plot_pattern_cut, plot_pattern_2d_polar, plot_pattern_statistics
+        if not self._restoring:
+            self.error_banner.setVisible(False)
         
         # Track if plot format is changing (for axis limits handling)
         old_plot_format = self.current_plot_format
@@ -529,8 +631,17 @@ class PlotWidget(QWidget):
 
             # Apply formatting
             self.update_plot_formatting()
-            
+            if not self._restoring:
+                self._last_good = ('plot', call)
+
         except Exception as e:
+            logger.exception("Plotting error: %s", e)
+            name = get_view(plot_format).name
+            message = f"Could not draw {name}: {e}"
+            if self._restore_last_good('plot', lambda c: c.get('pattern_key') == call.get('pattern_key')):
+                self._show_error(message + "  Showing the previous plot.")
+                return
+            self._show_error(message)
             if self.ax is None:
                 self.figure.clear()
                 self.ax = self.figure.add_subplot(111)
@@ -546,7 +657,6 @@ class PlotWidget(QWidget):
             # Do not let the 0-1 placeholder limits be captured and then pinned
             # onto the next successful plot.
             self.clear_saved_limits()
-            logger.exception("Plotting error: %s", e)
             # The success path is drawn by update_plot_formatting(); only the
             # error placeholder needs its own draw. Drawing here unconditionally
             # rendered every figure twice.
@@ -556,7 +666,7 @@ class PlotWidget(QWidget):
                                value_type, show_cross_pol, unwrap_phase=True,
                                preserve_limits=True, plot_format='1d_cut',
                                theta_angles=None, component='e_co', sweep_metric='peak_gain',
-                               options=None):
+                               options=None, colors=None):
         """
         Plot multiple patterns on the same axes for comparison.
 
@@ -573,6 +683,9 @@ class PlotWidget(QWidget):
             theta_angles: directions' theta for the frequency view
             component: field component for the frequency view
         """
+        call = {k: v for k, v in locals().items() if k != 'self'}
+        if not self._restoring:
+            self.error_banner.setVisible(False)
         view = get_view(plot_format)
         x_axis = view.x_axis
         options = dict(options or {})
@@ -601,7 +714,7 @@ class PlotWidget(QWidget):
                                      value_type=value_type, show_cross_pol=show_cross_pol,
                                      unwrap_phase=unwrap_phase, plot_format=plot_format,
                                      theta_angles=theta_angles, component=component,
-                                     sweep_metric=sweep_metric, options=options)
+                                     sweep_metric=sweep_metric, options=options, colors=colors)
 
         # Update control labels for the view
         self.update_controls_for_plot_format(format_changing, old_limits_key)
@@ -635,10 +748,10 @@ class PlotWidget(QWidget):
 
             if view.layout == 'sweep':
                 plot_metric_sweep(patterns, labels, phi_angles, sweep_metric, component,
-                                  options, ax=self.ax)
+                                  options, ax=self.ax, colors=colors)
             elif view.layout == 'ccdf':
                 plot_coverage_ccdf(patterns, labels, frequencies, component=component,
-                                   options=options, ax=self.ax)
+                                   options=options, ax=self.ax, colors=colors)
             else:
                 plot_multiple_patterns(
                     patterns=patterns,
@@ -652,6 +765,7 @@ class PlotWidget(QWidget):
                     x_axis=x_axis,
                     theta_angles=theta_angles,
                     component=component,
+                    colors=colors,
                 )
 
             # Restore saved axis limits
@@ -663,8 +777,16 @@ class PlotWidget(QWidget):
 
             # Apply formatting
             self.update_plot_formatting()
+            if not self._restoring:
+                self._last_good = ('comparison', call)
 
         except Exception as e:
+            logger.exception("Comparison plotting error: %s", e)
+            message = f"Could not draw the comparison ({view.name}): {e}"
+            if self._restore_last_good('comparison', lambda c: c.get('labels') == call.get('labels')):
+                self._show_error(message + "  Showing the previous plot.")
+                return
+            self._show_error(message)
             self.ax.clear()
             self.ax.text(0.5, 0.5, f'Error plotting comparison:\n{str(e)}',
                         ha='center', va='center', transform=self.ax.transAxes,
@@ -673,7 +795,6 @@ class PlotWidget(QWidget):
             self.ax.set_ylim(0, 1)
             self.ax.axis('off')
             self.clear_saved_limits()
-            logger.exception("Comparison plotting error: %s", e)
             self.canvas.draw()
 
     MAP_OPTION_KEYS = ('map_projection', 'contours', 'contour_levels', 'show_region')
@@ -738,16 +859,7 @@ class PlotWidget(QWidget):
         show_x = not is_polar
         for widget in (self.x_phi_label, self.x_phi_min_edit, self.x_phi_max_edit):
             widget.setVisible(show_x)
-        # The "to" label between the X fields
-        parent_layout = self.x_phi_min_edit.parent().layout()
-        for i in range(parent_layout.count()):
-            item = parent_layout.itemAt(i)
-            widget = item.widget() if item else None
-            if (isinstance(widget, QLabel) and widget.text() == "to" and widget is not self.z_to_label
-                    and parent_layout.indexOf(widget) > parent_layout.indexOf(self.x_phi_min_edit)
-                    and parent_layout.indexOf(widget) < parent_layout.indexOf(self.y_theta_min_edit)):
-                widget.setVisible(show_x)
-                break
+        self.x_to_label.setVisible(show_x)
 
         for widget in (self.z_label, self.z_min_edit, self.z_to_label, self.z_max_edit):
             widget.setVisible(is_image)

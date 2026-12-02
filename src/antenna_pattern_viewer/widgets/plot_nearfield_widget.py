@@ -15,7 +15,7 @@ class PlotNearFieldWidget(QWidget):
         self.data_model = data_model
         self.near_field_data = None
         
-        self.figure = Figure()
+        self.figure = Figure(dpi=100)
         self.canvas = FigureCanvas(self.figure)
         self.toolbar = NavigationToolbar(self.canvas, self)
         self.tools = FigureTools(self, self.figure, self.canvas, 'near_field', 'Near field',

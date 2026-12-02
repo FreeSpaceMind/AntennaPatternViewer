@@ -18,6 +18,7 @@ A PyQt6-based GUI application for visualizing and analyzing antenna far-field pa
   - Measurement corrections (origin shifts) and antenna rotation
   - MARS reflection suppression with a filter taper
   - Amplitude and boresight normalization
+- **Workspace**: plot settings first in the View panel, typed range selections with a frequency stepper and play, a wrapping plot toolbar, a Readout dock, several 2D views side by side, per-pattern comparison colours, and keyboard shortcuts for formats and frequencies
 - **Session Files**: save and reopen the loaded files, their processing, the view, styles and masks together
 - **Analysis Tools**:
   - Phase center calculation

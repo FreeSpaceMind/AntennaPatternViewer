@@ -121,7 +121,7 @@ class Plot3DWidget(QWidget):
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        self.figure = Figure(figsize=(8, 7))
+        self.figure = Figure(figsize=(8, 7), dpi=100)
         self.canvas = FigureCanvas(self.figure)
         self.toolbar = NavigationToolbar(self.canvas, self)
         self.tools = FigureTools(self, self.figure, self.canvas, 'view_3d', '3D view', self.update_plot)

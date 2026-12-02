@@ -38,14 +38,15 @@ DEFAULT_PANELS = [
 
 
 class IconButton(QPushButton):
-    """Custom icon button for the sidebar."""
+    """Custom icon button for the sidebar, optionally with a text label under the icon."""
 
-    def __init__(self, icon_text: str, tooltip: str, parent=None):
+    def __init__(self, icon_text: str, tooltip: str, parent=None, label: str = ""):
         super().__init__(parent)
-        self.setText(icon_text)
+        self.icon_text = icon_text
+        self.label = label
         self.setToolTip(tooltip)
         self.setCheckable(True)
-        self.setFixedSize(40, 40)
+        self.set_label_visible(False)
         self.setStyleSheet("""
             QPushButton {
                 border: none;
@@ -61,6 +62,17 @@ class IconButton(QPushButton):
                 color: palette(highlighted-text);
             }
         """)
+
+    def set_label_visible(self, shown: bool):
+        """Icon only (40 x 40), or icon over a small text label."""
+        if shown and self.label:
+            self.setText(f"{self.icon_text}\n{self.label}")
+            self.setFixedSize(58, 50)
+            self.setStyleSheet(self.styleSheet().replace("font-size: 18px", "font-size: 11px"))
+        else:
+            self.setText(self.icon_text)
+            self.setFixedSize(40, 40)
+            self.setStyleSheet(self.styleSheet().replace("font-size: 11px", "font-size: 18px"))
 
 
 class IconSidebar(QWidget):
@@ -121,7 +133,8 @@ class IconSidebar(QWidget):
 
         # Create buttons from configuration
         for idx, config in enumerate(self.panel_configs):
-            btn = IconButton(config["icon"], config["tooltip"])
+            label = config.get("label") or config["tooltip"].split(" - ")[0].split(" ")[0]
+            btn = IconButton(config["icon"], config["tooltip"], label=label)
             self.buttons.append(btn)
             self.button_group.addButton(btn, idx)
             layout.addWidget(btn)
@@ -135,9 +148,22 @@ class IconSidebar(QWidget):
         if self.buttons:
             self.buttons[0].setChecked(True)
 
-        # Fixed width for sidebar
-        self.setFixedWidth(48)
+        # Fixed width for sidebar; labels widen it (remembered)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        from PyQt6.QtCore import QSettings
+        shown = QSettings('AntennaPatternViewer', 'MainWindow').value('sidebar_labels', True,
+                                                                     type=bool)
+        self.set_labels_visible(bool(shown))
+
+    def set_labels_visible(self, shown: bool):
+        """Show text labels under the icons (wider sidebar) or icons only."""
+        from PyQt6.QtCore import QSettings
+        self.labels_visible = bool(shown)
+        for button in self.buttons:
+            button.set_label_visible(self.labels_visible)
+        self.setFixedWidth(66 if self.labels_visible else 48)
+        QSettings('AntennaPatternViewer', 'MainWindow').setValue('sidebar_labels',
+                                                                 self.labels_visible)
 
     def on_button_clicked(self, button_id: int):
         """Handle button click."""

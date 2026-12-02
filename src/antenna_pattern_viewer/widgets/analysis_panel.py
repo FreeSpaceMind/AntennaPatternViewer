@@ -162,7 +162,7 @@ class AnalysisPanel(QWidget):
         swe_layout.addWidget(self.swe_results)
 
         # Power per mode plot
-        self.power_figure = Figure(figsize=(4, 3))
+        self.power_figure = Figure(figsize=(4, 3), dpi=100)
         self.power_canvas = FigureCanvas(self.power_figure)
         self.power_canvas.setMinimumHeight(280)
         self.power_canvas.setVisible(False)

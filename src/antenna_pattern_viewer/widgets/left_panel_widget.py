@@ -190,11 +190,26 @@ class LeftPanelWidget(QWidget):
     # === VIEW PANEL HANDLERS ===
 
     def on_view_params_changed(self):
-        """Handle view parameter changes from view panel."""
+        """Send the View panel's parameters to the view it is editing."""
         params = self.view_panel.get_current_parameters()
+        target = getattr(self, 'active_view', None)
+        if target is not None and not target.primary:
+            target.set_params(params)
+            return
         # update_view_params emits view_parameters_changed itself; emitting it
         # again here rebuilt every figure twice per interaction.
         self.data_model.update_view_params(params)
+
+    def set_active_view(self, view):
+        """
+        Make the View panel edit ``view`` (a Plot2DWidget): the panel takes
+        that view's parameters, and later edits go to it.
+        """
+        if view is getattr(self, 'active_view', None):
+            return
+        self.active_view = view
+        params = view.params() if view is not None else self.data_model.get_all_view_params()
+        self.view_panel.apply_parameters(params)
 
     def on_comparison_set_changed(self, comparison_ids):
         """Handle comparison set changes - update view panel status."""

@@ -1,8 +1,15 @@
 """
 2D plot widget for antenna patterns.
+
+The main window's first 2D view is the *primary* one: it draws the data
+model's view parameters, which are saved per pattern and in sessions.
+Further views (View > New 2D View) are *secondary*: each keeps its own
+copy of the view parameters, so two views can show different formats of
+the same patterns side by side. Clicking a view makes it the one the View
+panel edits (``activated``).
 """
-from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFileDialog, QMessageBox
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QWidget, QVBoxLayout, QFileDialog, QMessageBox, QLabel
+from PyQt6.QtCore import pyqtSignal, QEvent, QObject
 
 from antenna_pattern_viewer.widgets.plot_widget import PlotWidget
 from antenna_pattern_viewer.plot_views import get_view
@@ -20,12 +27,49 @@ class Plot2DWidget(QWidget):
     
     # Signals
     plot_updated = pyqtSignal()
-    
-    def __init__(self, data_model, parent=None):
+    activated = pyqtSignal(object)      # this view, when the user clicks into it
+
+    def __init__(self, data_model, parent=None, primary: bool = True, title: str = "2D View",
+                 params: dict = None):
         super().__init__(parent)
         self.data_model = data_model
+        self.primary = primary
+        self.title = title
+        # A secondary view's own view parameters (the primary reads the model's)
+        self.own_params = dict(params if params is not None else data_model.get_all_view_params())
         self.setup_ui()
         self.connect_signals()
+        if not primary and data_model.pattern is not None:
+            self.plot_widget.current_pattern = data_model.pattern
+            self.update_plot_from_model()
+
+    def params(self) -> dict:
+        """The view parameters this view draws."""
+        return self.data_model.get_all_view_params() if self.primary else dict(self.own_params)
+
+    def set_params(self, params: dict):
+        """Replace a secondary view's parameters and redraw (the primary uses the model)."""
+        if self.primary:
+            self.data_model.update_view_params(params)
+            return
+        self.own_params.update(params)
+        if self.data_model.pattern is not None:
+            self.update_plot_from_model()
+
+    def set_active_indicator(self, active: bool, several: bool):
+        """Mark the view the View panel edits, when more than one view is open."""
+        self.view_label.setVisible(several)
+        if active:
+            self.view_label.setText(f"● {self.title}: the View panel edits this view")
+            self.view_label.setStyleSheet("background: #2b6cb0; color: white; padding: 2px 6px;")
+        else:
+            self.view_label.setText(f"{self.title}: click the plot to edit it in the View panel")
+            self.view_label.setStyleSheet("background: #e2e8f0; color: #333; padding: 2px 6px;")
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.MouseButtonPress:
+            self.activated.emit(self)
+        return False
     
     def _active_pattern_key(self):
         """
@@ -58,9 +102,14 @@ class Plot2DWidget(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
+        self.view_label = QLabel("")
+        self.view_label.setVisible(False)
+        layout.addWidget(self.view_label)
+
         # Reuse existing PlotWidget
         self.plot_widget = PlotWidget()
         layout.addWidget(self.plot_widget)
+        self.plot_widget.canvas.installEventFilter(self)
     
     def connect_signals(self):
         """Connect to data model signals."""
@@ -87,8 +136,8 @@ class Plot2DWidget(QWidget):
         self.update_plot_from_model()
     
     def on_view_params_changed(self, params):
-        """Update plot when view parameters change."""
-        if self.plot_widget.current_pattern is None:
+        """Update plot when view parameters change (the primary view only)."""
+        if self.plot_widget.current_pattern is None or not self.primary:
             return
         
         # Trigger plot update
@@ -100,8 +149,8 @@ class Plot2DWidget(QWidget):
         if pattern is None:
             return
 
-        # Get view parameters from model
-        params = self.data_model.get_all_view_params()
+        # This view's parameters: the model's, or a secondary view's own
+        params = self.params()
 
         # Extract parameters
         frequencies = params.get('selected_frequencies', [])
@@ -175,12 +224,16 @@ class Plot2DWidget(QWidget):
         patterns = [active_pattern]
         active_instance = self.data_model.get_active_instance()
         labels = [active_instance.display_name if active_instance else "Active"]
+        colors = [getattr(active_instance, 'color', None)]
 
         for inst in comparison_instances:
             # Use each instance's processed pattern, so a comparison curve
             # matches what that pattern looks like when it is active.
             patterns.append(self.data_model.get_instance_pattern(inst))
             labels.append(inst.display_name)
+            colors.append(getattr(inst, 'color', None))
+        # Each pattern's own colour, as in the pattern list's swatches
+        colors = colors if all(colors) else None
 
         try:
             self.plot_widget.update_comparison_plot(
@@ -196,6 +249,7 @@ class Plot2DWidget(QWidget):
                 component=component,
                 sweep_metric=sweep_metric,
                 options=options,
+                colors=colors,
             )
             self.plot_updated.emit()
         except Exception as e:

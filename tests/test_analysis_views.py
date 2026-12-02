@@ -164,7 +164,7 @@ class TestMaps:
         assert not hasattr(ax, 'set_theta_zero_location')
         assert widget.current_colorbar is not None
         assert len(ax.collections) >= 3                    # map, contours, region outline
-        assert widget.x_phi_min_edit.isVisibleTo(widget) and not widget.smooth_check.isVisibleTo(widget)
+        assert not widget.x_phi_min_edit.isHidden() and not widget.smooth_check.isVisibleTo(widget)
 
     def test_polar_contours(self, widget):
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='2d_polar'),

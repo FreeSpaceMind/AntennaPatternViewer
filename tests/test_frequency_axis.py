@@ -183,7 +183,7 @@ class TestPlotWidget:
         assert widget.markers_check.isVisibleTo(widget)      # the marker table works here too
         assert widget.masks_btn.isVisibleTo(widget)          # masks against frequency
         assert widget.cursors_check.isVisibleTo(widget)
-        assert widget.x_phi_min_edit.isVisibleTo(widget)
+        assert not widget.x_phi_min_edit.isHidden()
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='1d_cut'))
         assert widget.markers_check.isVisibleTo(widget)
 

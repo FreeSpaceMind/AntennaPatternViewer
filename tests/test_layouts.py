@@ -161,7 +161,7 @@ class TestFormatsInWidget:
 
     def test_controls_follow_the_format(self, widget):
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='polar_cut'))
-        assert not widget.markers_check.isVisible() and not widget.x_phi_min_edit.isVisible()
+        assert not widget.markers_check.isVisible() and widget.x_phi_min_edit.isHidden()
         assert widget.y_theta_label.text() == 'Radial:'
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base(plot_format='small_multiples'))
         assert widget.markers_check.isVisible() and widget.cursors_check.isVisible()

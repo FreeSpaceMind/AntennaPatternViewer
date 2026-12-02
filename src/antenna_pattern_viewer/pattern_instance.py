@@ -45,6 +45,10 @@ class PatternInstance:
     # so a session can rebuild it once its inputs are loaded.
     derived_from: Optional[Dict[str, Any]] = None
 
+    # Colour in comparison plots and the pattern list swatch (assigned by the
+    # data model when the instance is added)
+    color: Optional[str] = None
+
     # Additional metadata
     load_timestamp: Optional[float] = None
     notes: str = ""

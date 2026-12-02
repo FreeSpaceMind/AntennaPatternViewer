@@ -62,7 +62,7 @@ VIEWS: Dict[str, PlotView] = {view.key: view for view in (
     # --- against theta
     PlotView('1d_cut', '1D Cut', 'theta', 'cut',
              markers=True, masks=True, statistics=True, comparison=True),
-    PlotView('2d_polar', '2D Polar', 'theta', '2d_polar',
+    PlotView('2d_polar', '2D Map', 'theta', '2d_polar',
              polar=True, cursors=False, statistics=True),
     PlotView('polar_cut', 'Polar Cut', 'theta', 'polar_cut', polar=True, cursors=False),
     PlotView('amp_phase', 'Amplitude + Phase', 'theta', 'amp_phase',

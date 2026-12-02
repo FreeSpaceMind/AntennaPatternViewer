@@ -47,6 +47,7 @@ src/antenna_pattern_viewer/
 |-- plotting.py                  # Standalone plotting functions (plot_pattern_cut, frequency_response, etc.)
 |-- plot_layouts.py              # Polar cut, amplitude + phase, small multiples, cut-metric sweep
 |-- plot_views.py                # Registry of 2D plot views: key, x axis, layout, supported tools
+|-- widgets/value_selector.py    # Frequency/theta/phi selection: summary, typed ranges, stepper
 |-- spec_mask.py                 # Specification masks, against theta or frequency
 |-- pattern_markers.py           # Marker table model: Marker, MarkerConfig, evaluate(), readout rows, drawing
 |
@@ -943,6 +944,21 @@ Analysis and map settings travel as view parameters (`reflector_half_angle`,
 `contour_levels`, `show_region`); `Plot2DWidget` hands them to the plot as
 `options`. The physics (directivity, efficiencies, coverage, projections,
 group delay) is in FarFieldSpherical; the viewer only draws it.
+
+**Several 2D views.** The main window's first `Plot2DWidget` is *primary*: it
+draws the model's view parameters. `AntennaPatternWidget.add_2d_view()` adds
+*secondary* views that keep their own parameter dict (`Plot2DWidget.params()`,
+`set_params()`). `LeftPanelWidget.set_active_view()` points the View panel at
+one view: the panel takes that view's parameters, and its edits go to the
+model (primary) or to the view (secondary). Clicking a canvas emits
+`Plot2DWidget.activated`. Each view's readouts are detached
+(`PlotWidget.detach_readouts()`) into the window's Readout dock, which shows
+the active view's. Sessions store the extra views' parameters as
+`extra_views`.
+
+**Pattern colours.** `PatternInstance.color` is assigned by the model when an
+instance is added (`next_pattern_color`) and passed to every comparison plot,
+so the pattern list swatch and the plotted line agree.
 
 `PlotWidget` dispatches on `view.layout` and `view.x_axis`, shows the strip
 controls from the flags, and tells the cursor tracker which axis it is on.

@@ -1,5 +1,5 @@
 """
-Analysis settings in the View panel: the reflector half-angle for the feed
+Metric settings in the View panel: the reflector half-angle for the feed
 efficiencies, and the coverage region and gain threshold for the coverage
 metrics, the coverage distribution and the region outline on the 2D map.
 
@@ -49,7 +49,7 @@ class AnalysisSettings(QGroupBox):
     changed = pyqtSignal()
 
     def __init__(self, parent=None):
-        super().__init__("Analysis Settings", parent)
+        super().__init__("Metric Settings", parent)
         layout = QVBoxLayout(self)
 
         # Reflector

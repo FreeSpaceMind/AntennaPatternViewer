@@ -10,7 +10,7 @@ This is the complete panel-by-panel reference guide for AntennaPatternViewer (AP
 
 1. [Application Layout](#application-layout)
 2. [Icon Sidebar](#icon-sidebar)
-3. [Pattern Strip](#pattern-strip)
+3. [Pattern List](#pattern-list)
 4. [File Manager Panel (Panel 0)](#file-manager-panel-panel-0)
 5. [View Panel (Panel 1)](#view-panel-panel-1)
 6. [Processing Panel (Panel 2)](#processing-panel-panel-2)
@@ -25,51 +25,37 @@ This is the complete panel-by-panel reference guide for AntennaPatternViewer (AP
 
 ## Application Layout
 
-The application window is divided into two main regions: a **left panel area** and a set of **center dock widgets**.
-
 ```
-+----------+---------------------------------------+
-|          |        Pattern Strip                   |
-|  Icon    +---------------------------------------+
-|  Side-   |                                       |
-|  bar     |  Active Panel                         |
-|          |  (Files / View / Processing /          |
-|  [Files] |   Analysis / Export)                   |
-|  [View]  |                                       |
-|  [Proc]  |                                       |
-|  [Anlys] |                                       |
-|  [Exprt] |                                       |
-+----------+---------------------------------------+
-           | 2D Plot | 3D Plot | Data Display | NF |
-           +---------------------------------------+
++-------+----------------------------+---------------------------+-------------+
+| Icon  |  Pattern list              | 2D View  (toolbar on top) | 2D View 2   |
+| side- +----------------------------+  [2D View|Data|Near Field]| (optional)  |
+| bar   |  Active panel              +---------------------------+-------------+
+|       |  (Files / View / ...)      | Readout (marker table, cursor and mask text)|
++-------+----------------------------+---------------------------------------------+
 ```
 
-### Left Side
+| Region | Description |
+|--------|-------------|
+| **Icon Sidebar** | Buttons for the Files, View, Processing, Analysis and Export panels, with a text label under each icon (View > Sidebar Labels turns the labels off for a narrower strip) |
+| **Pattern list** | The loaded patterns, each with its comparison colour and a checkbox that overlays it on the active pattern |
+| **Stacked panels** | One panel at a time, chosen in the sidebar |
+| **2D View** | The main plot, tabbed with Data Display and Near Field (the 3D view is not offered until it is implemented) |
+| **Extra 2D views** | View > New 2D View opens another plot beside the first, with its own format; see [Several 2D views](#several-2d-views) |
+| **Readout** | Under the plots: the marker readings table and the cursor and mask text of the 2D view being edited, so the plot keeps its full height. View > Readout shows or hides it; it can be undocked |
 
-| Element | Description |
-|---------|-------------|
-| **Icon Sidebar** | Vertical strip of 5 icon buttons for switching between panels |
-| **Pattern Strip** | Horizontal bar above the active panel showing all loaded patterns |
-| **Stacked Panels** | One panel visible at a time, selected by the Icon Sidebar |
+All of these are Qt docks: drag a title bar to move, float or tab them; View > Reset Layout puts them back. The arrangement, the panel width and the collapsed or folded state of the pattern list, the selection lists and the readouts are remembered between sessions.
 
-### Center / Right Side
+### Several 2D views
 
-Four tabbed dock widgets that can be rearranged, floated, or stacked:
+**View > New 2D View** (Ctrl+Shift+N) opens a 2D view beside the others, starting from the settings of the view you were editing. Each view has its own format, selections and options, so a θ cut can sit next to the frequency response, or a u-v map next to its coverage curve. All views show the same patterns, processing and comparison set.
 
-| Dock | Description |
-|------|-------------|
-| **2D Plot** | Primary visualization: 1D cuts and 2D polar plots (matplotlib) |
-| **3D Plot** | 3D radiation pattern visualization (placeholder) |
-| **Data Display** | Tabular view of the pattern data |
-| **Near Field** | Near-field E/H component visualization (populated after SWE near-field calculation) |
-
-All center panels are Qt dock widgets. You can drag their title bars to rearrange, float them as independent windows, or stack them as tabs.
+The View panel edits one view at a time: **click a plot** to make it the one being edited. With more than one view open, a strip above each plot says which one the panel edits (highlighted) and the status bar confirms a switch. The Readout dock follows the view being edited. Close an extra view with its dock's close button. The first view is the one whose settings are kept per pattern; the extra views are saved with a session.
 
 ---
 
 ## Icon Sidebar
 
-The Icon Sidebar is the narrow vertical strip on the far left of the window. It contains five buttons that switch the visible panel:
+The Icon Sidebar is the narrow vertical strip on the far left of the window. It contains five buttons that switch the visible panel, each with a short label under its icon:
 
 | Index | Icon | Name | Tooltip |
 |-------|------|------|---------|
@@ -79,40 +65,26 @@ The Icon Sidebar is the narrow vertical strip on the far left of the window. It 
 | 3 | Analysis | `analysis` | Analysis -- SWE and near field calculations |
 | 4 | Export | `export` | Export -- Save patterns and plots |
 
-Only one panel is visible at a time. Clicking a sidebar icon immediately switches the panel.
-
 > **Embedded mode:** When APV is embedded inside another application (e.g., UmbraAntennaDesigner), the first panel slot can be replaced with a custom widget. See [Getting Started -- Custom First Panel](getting_started.md#custom-first-panel).
 
 ---
 
-## Pattern Strip
+## Pattern List
 
-The Pattern Strip is a horizontal scrollable bar that sits above the active panel. It displays all loaded patterns as clickable **chips**.
+The pattern list sits above the active panel and shows every loaded pattern. The header collapses it to one line (remembered).
 
-### Chip States
-
-| Visual Indicator | Meaning |
-|-----------------|---------|
-| Blue background, bold text, checkmark prefix | **Active** pattern (displayed in plots, available for processing) |
-| Blue border, diamond prefix | In the **comparison set** |
-| Checkmark + diamond | Active **and** in the comparison set |
-| Plain chip | Loaded but neither active nor in comparison |
-
-### Interactions
+| Element | Meaning |
+|---------|---------|
+| **Colour swatch** | The pattern's colour in comparison plots, the same in every view. Patterns get distinct colours as they load; right-click > Comparison Colour… changes one |
+| **✓ and bold** | The **active** pattern: drawn in every plot, processed by the Processing panel |
+| **Checkbox** | Tick to add a pattern to the **comparison set** (overlaid on the active pattern); untick to remove it. The active pattern has no checkbox |
 
 | Action | Result |
 |--------|--------|
-| **Left-click** a chip | Sets that pattern as the active pattern |
-| **Right-click** a chip | Opens context menu (see below) |
-| **Click the `+` button** | Opens a file dialog to load additional patterns |
-
-### Context Menu
-
-Right-clicking a pattern chip provides:
-
-- **Set as Active** -- Make this the active pattern (hidden if already active)
-- **Add to Comparison** / **Remove from Comparison** -- Toggle membership in the comparison set
-- **Unload Pattern** -- Remove the pattern from the session entirely
+| **Left-click** a name | Makes that pattern active |
+| **Right-click** | Set as Active, Add to / Remove from Comparison, Comparison Colour…, Combine with…, Unload Pattern |
+| **`+`** | Opens a file dialog to load more patterns |
+| **Clear** | Unloads every pattern |
 
 ---
 
@@ -226,59 +198,39 @@ Recent files, favorite directories, and the last browsed directory are persisted
 
 ## View Panel (Panel 1)
 
-The View Panel controls how the active pattern is visualized in the 2D and 3D plot widgets.
+The View Panel controls what the 2D view being edited draws. It reads from the top down: **Plot** (what to draw), **Metric Settings** (when the format needs them), the **selections** the format uses, and **Pattern Comparison**. Groups that do not apply to the current format are hidden, not greyed out.
 
-The **X-axis** selector in Plot Settings decides what the 2D plot is drawn against, and the selection lists follow it:
+The **X-axis** selector decides what the plot is drawn against, and the selection groups follow it:
 
-| X-axis | Traces | Lists shown |
-|--------|--------|-------------|
-| **Theta** | One trace per selected frequency and φ cut, against θ (the classic pattern cut) | Frequency, Phi |
-| **Frequency** | One trace per selected direction, every selected θ in every selected φ cut, against frequency in MHz over all the pattern's frequencies | Theta, Phi |
+| X-axis | Traces | Selections shown |
+|--------|--------|------------------|
+| **Theta** | One trace per selected frequency and φ cut, against θ (the classic pattern cut) | Frequencies, Phi Cuts (the 2D map uses Frequencies only) |
+| **Frequency** | One trace per selected direction, every selected θ in every selected φ cut, against frequency in MHz over all the pattern's frequencies | Theta Angles, Phi Cuts (Metrics: Phi Cuts for per-cut metrics only) |
+| **Gain level** | The coverage distribution of a region, one trace per frequency | Frequencies |
 
-Processing, comparison, statistics, cursors, styles, axis limits, plot-data export and sessions all work on either axis.
+Processing, comparison, statistics, cursors, styles, axis limits, plot-data export and sessions all work on every axis.
 
-### Frequency Selection
+### Selections (Frequencies, Theta Angles, Phi Cuts)
 
-A multi-select list widget showing all frequencies in the active pattern (displayed as `{freq} MHz`).
+Each selection group has the same parts:
 
-| Control | Description |
-|---------|-------------|
-| **Frequency list** | Click to select a single frequency; Ctrl+click or Shift+click for multiple |
-| **Select All** button | Selects all frequencies |
-| **Clear All** button | Deselects all frequencies |
+| Part | Description |
+|------|-------------|
+| **Summary** | What is selected, e.g. `3 of 21: 8, 10, 12 GHz`, or the range when many are; with nothing selected it says what is used instead (the first frequency or cut, or boresight) |
+| **Typed selection** | Type and press Enter: values (`0, 45, 90`), ranges (`8-12`, `-30 to 30`), stepped ranges (`8:12:0.5`, `0 to 90 step 15`) or `all`. Each value picks the nearest sample; a range picks every sample in it. Frequencies are typed in the units shown |
+| **List** | The samples; click, Ctrl+click or Shift+click. **Hide list** folds it away (remembered) |
+| **Quick buttons** | Frequencies: All, Clear. Theta: Boresight, Clear. Phi: **0/90** and **0/45/90/135** (principal and diagonal planes), All, Clear |
 
-If no frequency is explicitly selected, the first frequency is used by default. The list is hidden when the X-axis is Frequency, since every frequency is then plotted; use the X-axis limit fields on the plot strip to zoom into a band.
+**Frequency units.** The frequency group shows MHz or GHz (the combo in its header; remembered). Plots keep MHz on their frequency axes.
 
-### Theta Angle Selection
+**Stepping through frequencies.** Under the frequency list: ◀ and ▶ (Alt+Left, Alt+Right) select the previous or next single frequency, the slider jumps to any one, and **Play** (Alt+P) steps through the band repeatedly, about two frequencies a second, wrapping at the end. Use it on a θ cut or the 2D map to watch the pattern change across the band.
 
-Shown when the X-axis is Frequency. A multi-select list of the pattern's θ angles (for a pattern whose cuts are sampled differently, the first cut's angles; each cut then uses its nearest sample). Each selected θ is plotted in each selected φ cut.
-
-| Control | Description |
-|---------|-------------|
-| **Theta list** | Click to select; Ctrl+click or Shift+click for multiple |
-| **Boresight** button | Selects θ = 0 only |
-| **Clear All** button | Deselects all theta angles |
-
-Boresight (the θ nearest 0) is selected when a pattern loads, and is used when nothing is selected.
-
-### Phi Angle Selection
-
-A multi-select list widget showing all phi angles in the active pattern (displayed as `{phi}` in degrees).
-
-| Control | Description |
-|---------|-------------|
-| **Phi list** | Click to select; Ctrl+click or Shift+click for multiple |
-| **Select All** button | Selects all phi angles |
-| **Clear All** button | Deselects all phi angles |
-
-If no phi angle is explicitly selected, the first phi angle is used by default.
-
-### Plot Settings
+### Plot
 
 | Control | Options | Description |
 |---------|---------|-------------|
 | **X-axis** | `Theta`, `Frequency`, `Gain level` | What the plot is drawn against (see above; Gain level holds the coverage distribution). Switching keeps the format where the other axis has it (Amplitude + Phase stays Amplitude + Phase), otherwise returns to the format last used on that axis |
-| **Format** | Theta: `1D Cut`, `2D Polar`, `Polar Cut`, `Amplitude + Phase`, `Small Multiples`; Frequency: `Frequency Response`, `Amplitude + Phase`, `Small Multiples`, `Metrics`; Gain level: `Coverage Distribution` | The layout; see [Formats](#2d-plot) |
+| **Format** | Theta: `1D Cut`, `2D Map`, `Polar Cut`, `Amplitude + Phase`, `Small Multiples`; Frequency: `Frequency Response`, `Amplitude + Phase`, `Small Multiples`, `Metrics`; Gain level: `Coverage Distribution` | The layout; see [Formats](#2d-plot) |
 | **Value** | `Gain`, `Phase`, `Axial Ratio`, `Group Delay` | The quantity to plot on the y-axis (1D) or as color (2D). **Group Delay** is τ = −(1/2π) dφ/df in ns, from the phase unwrapped across all the pattern's frequencies, at every angle; it needs two or more frequencies. The phase may change by less than 180° between neighbouring frequencies for the unwrapping to be right (a step Δf resolves delays below 1/(2Δf), e.g. 1 ns at 500 MHz steps), so reference the phase to the antenna (Phase Center) rather than to a distant point. Absolute values include any delay left in the phase reference; read it as a variation across angle or band |
 | **Metric** | see below | Shown for the Metrics format |
 | **Projection**, **Contours at**, **Region outline** | 2D map only | See [2D maps](#2d-maps) |
@@ -297,14 +249,14 @@ The component dropdown maps to internal field accessors:
 | E-theta | `e_theta` | Theta component of the electric field |
 | E-phi | `e_phi` | Phi component of the electric field |
 
-### Statistics Group
+### Statistics
 
-When multiple phi cuts are selected, statistical analysis can be performed across them. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. On the 2D Polar format the map shows, at every (θ, φ), the statistic across the selected frequencies: mean, median or RMS of the value, or for **std** and **percentile** the spread (σ, or upper minus lower percentile), with the colour bar labelled accordingly. The group is available for the 1D Cut, 2D Polar and Frequency Response formats.
+**Show: Traces / Statistic** in the Plot group replaces the traces with a statistic across them (shown for the formats that support it: 1D Cut, 2D Map and Frequency Response). The statistic options appear under it when Statistic is chosen. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. On the 2D Map format the map shows, at every (θ, φ), the statistic across the selected frequencies: mean, median or RMS of the value, or for **std** and **percentile** the spread (σ, or upper minus lower percentile), with the colour bar labelled accordingly.
 
 | Control | Description |
 |---------|-------------|
-| **Enable Statistics Plot** | Checkbox. When enabled, plots the selected statistic across all selected phi cuts instead of individual cuts |
-| **Show Min/Max Range** | Checkbox (default: on). When enabled alongside statistics, shades the region between the minimum and maximum values across all phi cuts |
+| **Show: Statistic** | Plots the selected statistic across the selected traces instead of the traces |
+| **Min/Max range** | Checkbox (default: on). When enabled alongside statistics, shades the region between the minimum and maximum values across all phi cuts |
 | **Statistic** | Dropdown: `mean`, `median`, `rms`, `percentile`, `std` |
 | **Percentile Range** | Visible only when `percentile` is selected. Two spin boxes: lower % (default 25%) and upper % (default 75%). The shaded band shows the inter-percentile range |
 
@@ -324,8 +276,8 @@ Given $N$ selected phi cuts with gain values $G_1(\theta), G_2(\theta), \ldots, 
 
 | Control | Description |
 |---------|-------------|
-| **Enable Multi-Pattern Plot** | Checkbox (default: on). When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Each pattern is drawn in its own colour for the selected Component, at every selected frequency (against θ) or over its own frequencies (against frequency, so the patterns need not share a frequency grid). Hovering a trace with Cursors on names its pattern, frequency and cut |
-| **Status label** | Shows compatibility information between the active pattern and comparison set |
+| **Overlay comparison patterns** | Checkbox (default: on). Patterns join the comparison set through their checkboxes in the pattern list. When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Each pattern is drawn in its own colour for the selected Component, at every selected frequency (against θ) or over its own frequencies (against frequency, so the patterns need not share a frequency grid). Hovering a trace with Cursors on names its pattern, frequency and cut |
+| **Status line** | What the comparison means for the current format: against θ, whether the patterns share frequencies and cuts; against frequency, that each is drawn over its own frequencies; for formats without comparison, that only the active pattern is shown |
 
 **Status label color coding:**
 
@@ -731,7 +683,7 @@ The primary visualization widget, powered by matplotlib. It renders either 1D Ca
 - Each selected phi angle is plotted as a separate trace
 - Legend identifies each trace by phi angle, frequency, and/or pattern name
 
-**2D Polar Mode:**
+**2D Map:**
 
 - Polar coordinate plot with theta as the radial axis and phi as the angular axis
 - Color represents the selected value (gain, phase, or axial ratio)
@@ -742,7 +694,7 @@ The primary visualization widget, powered by matplotlib. It renders either 1D Ca
 | Format | What it shows |
 |--------|---------------|
 | **1D Cut** | The selected φ cuts against θ on one axes |
-| **2D Polar** | A colour map of the sphere for one frequency, in the chosen projection (see [2D maps](#2d-maps)) |
+| **2D Map** | A colour map of the sphere for one frequency, in the chosen projection (see [2D maps](#2d-maps)) |
 | **Polar Cut** | The selected cuts on a polar axes with θ as the angle and the value as the radius: the classic antenna polar chart. A sided pattern is closed into full great circles (θ from −180° to 180°) so each cut is a complete ring; boresight is at the top and positive θ runs clockwise. For gain the radial axis runs from the peak down 40 dB; the Radial limit fields on the strip override it |
 | **Amplitude + Phase** | Gain over phase for the same cuts in two stacked panels sharing θ. The Y-axis fields apply to the amplitude panel; markers and masks go on it too |
 | **Small Multiples** | One panel per selected frequency, each showing the selected φ cuts, with shared axes so panels compare directly. Markers, masks and cursors work per panel |
@@ -760,7 +712,7 @@ Against **gain level** (X-axis = Gain level):
 
 | Format | What it shows |
 |--------|---------------|
-| **Coverage Distribution** | For each selected frequency, the percentage of the coverage region (Analysis Settings) whose gain is at or above each level: read across at 95 % for the gain met over 95 % of the region. Weighted by solid angle. Uses the selected Component. Supports pattern comparison; a Point marker on the Gain level axis reads the percentage at a gain |
+| **Coverage Distribution** | For each selected frequency, the percentage of the coverage region (Metric Settings) whose gain is at or above each level: read across at 95 % for the gain met over 95 % of the region. Weighted by solid angle. Uses the selected Component. Supports pattern comparison; a Point marker on the Gain level axis reads the percentage at a gain |
 
 #### Whole-pattern metrics
 
@@ -771,19 +723,32 @@ Computed by FarFieldSpherical on the sided sphere, weighted by solid angle:
 | **Peak directivity** | 4π U_max / P_total of the total field (the power in E_θ and E_φ together); partial spheres are extrapolated as in `calculate_directivity` |
 | **Peak gain, total field** | The highest total-field power (E_θ and E_φ together), in dBi |
 | **Radiation efficiency** | Peak gain over peak directivity. Only meaningful when the file holds calibrated gain (field magnitudes that read directly as dBi) |
-| **Feed efficiencies** | For a paraboloid whose rim subtends the **reflector half-angle θ₀** (Analysis Settings), with the feed's θ = 0 at the vertex: *spillover* (power inside θ₀ / total power), *polarization* (co-pol power inside θ₀ / power inside θ₀), *taper* (illumination uniformity in the aperture), *phase* (phase uniformity) and *aperture* (their product). *Feed efficiencies* draws all five; the others one each. The phase efficiency is taken about the pattern's phase reference, so apply a Phase Center translation first. Blockage, surface error and reflector losses are not included. The pattern must reach θ₀, and power outside a partial sphere is not counted |
+| **Feed efficiencies** | For a paraboloid whose rim subtends the **reflector half-angle θ₀** (Metric Settings), with the feed's θ = 0 at the vertex: *spillover* (power inside θ₀ / total power), *polarization* (co-pol power inside θ₀ / power inside θ₀), *taper* (illumination uniformity in the aperture), *phase* (phase uniformity) and *aperture* (their product). *Feed efficiencies* draws all five; the others one each. The phase efficiency is taken about the pattern's phase reference, so apply a Phase Center translation first. Blockage, surface error and reflector losses are not included. The pattern must reach θ₀, and power outside a partial sphere is not counted |
 | **Minimum / mean gain over region** | The lowest sample, and the solid-angle-weighted mean of linear power, inside the coverage region, for the selected Component |
 | **Region at or above threshold** | The percentage of the region's solid angle with gain at or above the **gain threshold** |
 
-**Analysis Settings** (View panel; shown only when the view uses them) hold the reflector half-angle, the **coverage region** (a *cone* of a half-angle about a direction; a *θ/φ box*, where φ from > φ to wraps through 0°; or a *u-v polygon* of vertices in sine space, front hemisphere) and the gain threshold. A region is resolved to about half a grid step at its edge. They are saved with the view settings and with a session.
+**Metric Settings** (View panel; shown only when the view uses them) hold the reflector half-angle, the **coverage region** (a *cone* of a half-angle about a direction; a *θ/φ box*, where φ from > φ to wraps through 0°; or a *u-v polygon* of vertices in sine space, front hemisphere) and the gain threshold. A region is resolved to about half a grid step at its edge. They are saved with the view settings and with a session.
 
 Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Masks are defined in θ and are offered only on the theta formats; markers work on both axes (see Markers), and cursors read the frequency in MHz on the frequency formats.
 
-**Plot strip:** the row under the canvas holds Grid, Legend, Normalize, Smooth (2D only), the axis limit fields, Reset Scale, Export Plot Data and Style…. Axis limits are remembered per loaded pattern and survive processing toggles, so a MARS on/off comparison keeps its scale.
+**Plot toolbar.** One row above the plot (it wraps onto a second row when the view is narrow):
+
+| Group | Controls |
+|-------|----------|
+| Navigation | matplotlib's home, back, forward, pan, zoom, subplot and save buttons |
+| Display | **Grid**, **Legend** (Colorbar on the 2D map), **Normalize**, **Smooth** (polar 2D map only) |
+| Tools | **Markers** and **…** (the marker table), **Cursors**, **Masks…** |
+| **Axes** | A popover with the X, Y (Radial or Theta on polar plots) and Z (colour bar) limit fields and **Reset Scale**. A blank field is Auto; one end on its own applies too. The button reads **Axes •** while any limit is set |
+| **Export** | **Figure…** (the export dialog: format, size, DPI), **Plot data (CSV)…** (the plotted curves as displayed), **Marker readings (CSV)…** (the readout table) |
+| **Style…** | The Plot Style dialog |
+
+Axis limits are remembered per format (and per map projection) and per loaded pattern, and survive processing toggles, so a MARS on/off comparison keeps its scale. The plot is drawn at a fixed on-screen resolution, so a site or user `matplotlibrc` with a large `figure.dpi` does not inflate the text; exports use the resolution chosen in the export dialog.
+
+**When a plot cannot be drawn** (group delay with one frequency, a reflector half-angle beyond the pattern, an empty coverage region), a yellow banner above the plot says why and the status bar repeats it. If the same pattern drew successfully before, the previous plot stays on screen ("Showing the previous plot"); otherwise the reason is also written on the empty axes. The banner clears on the next plot that draws, or with its ✕.
 
 ### Plot Style Dialog
 
-**Style…** on the plot strip opens a floating, non-modal dialog. It takes no room from the layout, can be moved beside the plot, and every edit applies live. There is one style per plot format (1D cut, 2D polar, frequency response, …, near field); the dialog shows which one it is editing.
+**Style…** on the plot toolbar opens a floating, non-modal dialog. It takes no room from the layout, can be moved beside the plot, and every edit applies live. There is one style per plot format (1D cut, 2D polar, frequency response, …, near field); the dialog shows which one it is editing.
 
 | Tab | Controls |
 |-----|----------|
@@ -794,11 +759,11 @@ Each format keeps its own style and remembered axis limits, so a theta cut and a
 
 The header offers built-in presets (Default, Publication, Presentation, Dark); applying a preset keeps your per-trace edits. **Save…** and **Load…** exchange a style as JSON so a group can share a house style; **Reset** returns the current format to the plotting defaults. Styles are remembered between sessions.
 
-Legend and grid *visibility* stay on the plot strip; the dialog controls how they look.
+Legend and grid *visibility* stay on the plot toolbar; the dialog controls how they look.
 
 ### Markers
 
-**Markers** on the plot strip turns markers on for the Cartesian formats on either axis (everything except 2D Polar and Polar Cut); **…** next to it opens the marker table. The table is a floating, non-modal dialog; edits apply live and the markers stay on the plot when it is closed.
+**Markers** on the plot toolbar turns markers on for the Cartesian formats on every axis (everything except 2D Map and Polar Cut); **…** next to it opens the marker table. The table is a floating, non-modal dialog; edits apply live and the markers stay on the plot when it is closed.
 
 **Marker types** (Add marker ▾):
 
@@ -823,15 +788,15 @@ Legend and grid *visibility* stay on the plot strip; the dialog controls how the
 
 A new Point marker starts at cursor A when one is pinned, otherwise in the middle of the x axis. **Duplicate**, **Remove** and the arrows (order in the table and readout) act on the selected row; **Traces per marker** caps how many traces one marker is evaluated on (8 by default); **Restore defaults** brings back the default table (beam analysis on θ cuts, maximum on frequency traces). Markers are saved with a session; a session saved with the earlier marker settings loads with those settings converted to rows.
 
-**Readout table.** Under the plot strip, one row per reading: marker, trace, what was read, position, value, Δ position and Δ value. A beam analysis gives a row per quantity (peak, each beamwidth, sidelobe, null). The table has a fixed height with a scrollbar, the header collapses it, and **Copy** puts it on the clipboard as tab-separated text for a spreadsheet. On multi-panel formats each trace is prefixed with its panel. Markers never rescale the axes, and they are not traces: the data export, the Series table and the cursors ignore them.
+**Readout table.** In the Readout dock under the plots, one row per reading: marker, trace, what was read, position, value, Δ position and Δ value. A beam analysis gives a row per quantity (peak, each beamwidth, sidelobe, null). The table has a fixed height with a scrollbar, the header collapses it, and **Copy** puts it on the clipboard as tab-separated text for a spreadsheet. On multi-panel formats each trace is prefixed with its panel. Markers never rescale the axes, and they are not traces: the data export, the Series table and the cursors ignore them.
 
 ### Cursors
 
-**Cursors** on the plot strip (the Cartesian formats on either axis) enables a data tip that follows the mouse and reports the trace, θ (or frequency) and value of the nearest sample. A left click pins cursor A; a second click pins cursor B and shows Δθ and Δvalue between them, both on the plot and in the readout under the strip. A third click starts a new pair; a right click clears. The two cursors may sit on different traces, which is how you read a co/cross ratio or the difference between two cuts at the same angle. Cursors are ignored while the toolbar's zoom or pan tool is active, and pinned cursors survive replots and processing changes.
+**Cursors** on the plot toolbar (the Cartesian formats on every axis) enables a data tip that follows the mouse and reports the trace, θ (or frequency) and value of the nearest sample. A left click pins cursor A; a second click pins cursor B and shows Δθ and Δvalue between them, both on the plot and in the Readout dock. A third click starts a new pair; a right click clears. The two cursors may sit on different traces, which is how you read a co/cross ratio or the difference between two cuts at the same angle. Cursors are ignored while the toolbar's zoom or pan tool is active, and pinned cursors survive replots and processing changes.
 
 ### 2D Maps
 
-The **Projection** combo (Plot Settings, 2D Polar only) chooses how the sphere is drawn:
+The **Projection** combo (Plot group, 2D Map only) chooses how the sphere is drawn:
 
 | Projection | Axes |
 |------------|------|
@@ -840,11 +805,11 @@ The **Projection** combo (Plot Settings, 2D Polar only) chooses how the sphere i
 | **u-v (sine space)** | u = sin θ cos φ, v = sin θ sin φ; the front hemisphere (θ < 90°) |
 | **Az/El** | Azimuth over elevation: el = asin(sin θ sin φ), az = atan2(sin θ cos φ, cos θ); boresight at the centre and φ = 0 along azimuth |
 
-The Cartesian projections are resampled from the pattern grid (linear interpolation; nearest-neighbour for phase, which wraps). **Contours at** draws contour lines: for gain they are dB below the map's peak (e.g. `-3, -10`), otherwise values. **Region outline** draws the coverage region from Analysis Settings as a white dashed line, to check a region before reading its statistics. Each projection keeps its own axis limits. The statistic map (Statistics) works in every projection.
+The Cartesian projections are resampled from the pattern grid (linear interpolation; nearest-neighbour for phase, which wraps). **Contours at** draws contour lines: for gain they are dB below the map's peak (e.g. `-3, -10`), otherwise values. **Region outline** draws the coverage region from Metric Settings as a white dashed line, to check a region before reading its statistics. Each projection keeps its own axis limits. The statistic map (Statistics) works in every projection.
 
 ### Specification Masks
 
-**Masks…** on the plot strip (1D cut, Amplitude + Phase and Small Multiples) opens a floating dialog listing the specification masks. A mask is a piecewise-linear limit in θ and value: an *upper* mask shades the region a trace must stay below (a sidelobe envelope); a *lower* mask shades the region it must stay above (minimum gain over the coverage). Masks come from **Import CSV…** (two columns, θ in degrees and value, header optional, any of comma, semicolon, tab or space as separator) or from **Add points…**, which opens a small table of breakpoints. A mask can be mirrored about θ = 0 so only one side needs defining. Colour is picked by double-clicking the Colour cell; Visible toggles a mask without deleting it. **Save set…** and **Load set…** exchange the whole list as JSON.
+**Masks…** on the plot toolbar (1D cut, Amplitude + Phase and Small Multiples, against θ or frequency) opens a floating dialog listing the specification masks. A mask is a piecewise-linear limit in θ and value: an *upper* mask shades the region a trace must stay below (a sidelobe envelope); a *lower* mask shades the region it must stay above (minimum gain over the coverage). Masks come from **Import CSV…** (two columns, θ in degrees and value, header optional, any of comma, semicolon, tab or space as separator) or from **Add points…**, which opens a small table of breakpoints. A mask can be mirrored about θ = 0 so only one side needs defining. Colour is picked by double-clicking the Colour cell; Visible toggles a mask without deleting it. **Save set…** and **Load set…** exchange the whole list as JSON.
 
 **Against frequency.** Each mask is *against* θ (degrees) or frequency (MHz), chosen in the points editor and shown in the Against column; masks saved before this option are θ masks. A mask is drawn only on plots against its own axis, so a minimum-gain-over-band mask appears on the Frequency Response, Amplitude + Phase and Small Multiples formats against frequency and a sidelobe envelope on the θ cuts. A new mask is made against the plot on screen (on a frequency plot: a lower limit across the band on screen); a CSV import's first column is read in that axis's units. Mirroring applies to θ masks only.
 
@@ -888,7 +853,7 @@ The inputs are the patterns as processed, which is what the comparison plot show
 
 ## Session Files
 
-**File ▸ Save Session…** (Ctrl+Shift+S) writes a `.apvsession` JSON file holding the loaded files with the options they were read with (CUT frequency range, ATAMS interpolation), each instance's processing state, view settings and comparison membership, the active instance, the plot styles for every format, the specification masks, the plot strip settings and the window layout. Patterns are not stored; they are re-read from their files.
+**File ▸ Save Session…** (Ctrl+Shift+S) writes a `.apvsession` JSON file holding the loaded files with the options they were read with (CUT frequency range, ATAMS interpolation), each instance's processing state, view settings and comparison membership, the active instance, the plot styles for every format, the specification masks, the plot toolbar settings, each pattern's comparison colour, any extra 2D views with their own settings, and the window layout. Patterns are not stored; they are re-read from their files.
 
 **File ▸ Open Session…** (Ctrl+Shift+O) replaces the workspace with a saved session: the files are re-read in the background, then each instance gets its processing state back, the active instance is selected and the view is restored. Files that have moved are reported and skipped. Because a session stores paths, keep the pattern files where they were, or edit the paths in the JSON.
 
@@ -898,6 +863,12 @@ The inputs are the patterns as processed, which is what the comparison plot show
 |-----|--------|
 | `F1` | Open help documentation |
 | `Shift+F1` | Context-sensitive help for the current panel |
+| `Ctrl+1` … `Ctrl+9` | Choose the 1st … 9th format of the current X-axis (View > Format lists them) |
+| `Ctrl+Shift+X` | Next X-axis (Theta → Frequency → Gain level) |
+| `Alt+Right` / `Alt+Left` | Next / previous single frequency |
+| `Alt+P` | Play or pause stepping through the frequencies |
+| `Ctrl+Shift+N` | New 2D view |
+| `Ctrl+Shift+S` / `Ctrl+Shift+O` | Save / open a session |
 
 ---
 
@@ -905,7 +876,7 @@ The inputs are the patterns as processed, which is what the comparison plot show
 
 | Term | Definition |
 |------|------------|
-| **Active pattern** | The pattern currently displayed in the plots and available for processing. Shown with a checkmark and blue highlight in the Pattern Strip |
+| **Active pattern** | The pattern currently displayed in the plots and available for processing. Shown with a checkmark and blue highlight in the pattern list |
 | **Boresight** | The direction $\theta = 0$ (the antenna's main axis) |
 | **Central format** | Coordinate system where theta is symmetric about boresight, e.g., $\theta \in [-90^\circ, 90^\circ]$ |
 | **Co-pol** | The desired polarization component of the antenna |

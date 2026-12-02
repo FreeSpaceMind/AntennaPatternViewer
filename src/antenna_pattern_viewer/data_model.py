@@ -406,9 +406,31 @@ class PatternDataModel(QObject):
             n += 1
         return f"{name} ({n})"
 
+    # Comparison colours (matplotlib's tab10), handed out in order
+    PATTERN_COLORS = ('#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
+                      '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf')
+
+    def next_pattern_color(self) -> str:
+        """The first comparison colour no loaded pattern uses (cycling when all are)."""
+        used = [inst.color for inst in self._instances.values()]
+        for color in self.PATTERN_COLORS:
+            if color not in used:
+                return color
+        return self.PATTERN_COLORS[len(used) % len(self.PATTERN_COLORS)]
+
+    def set_instance_color(self, instance_id: str, color: str):
+        """Change a pattern's comparison colour."""
+        instance = self._instances.get(instance_id)
+        if instance is not None and color:
+            instance.color = color
+            self.instances_changed.emit()
+            self.comparison_set_changed.emit(list(self._comparison_instance_ids))
+
     def add_instance(self, instance: PatternInstance):
         """Add a new pattern instance."""
         instance.display_name = self.unique_display_name(instance.display_name, instance.instance_id)
+        if not instance.color:
+            instance.color = self.next_pattern_color()
         self._instances[instance.instance_id] = instance
         self.instances_changed.emit()
         

@@ -2,7 +2,7 @@
 Top-level embeddable antenna pattern widget with dockable interface.
 """
 from PyQt6.QtWidgets import (
-    QMainWindow, QDockWidget, QStatusBar
+    QMainWindow, QDockWidget, QStatusBar, QStackedWidget
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QSettings
 from PyQt6.QtGui import QKeySequence, QAction
@@ -14,6 +14,15 @@ from antenna_pattern_viewer.widgets.plot_2d_widget import Plot2DWidget
 from antenna_pattern_viewer.widgets.plot_3d_widget import Plot3DWidget
 from antenna_pattern_viewer.widgets.data_display_widget import DataDisplayWidget
 from antenna_pattern_viewer.widgets.plot_nearfield_widget import PlotNearFieldWidget
+
+
+class ViewDock(QDockWidget):
+    """A dock for an extra 2D view; tells the window when it is closed."""
+    closed = pyqtSignal(object)
+
+    def closeEvent(self, event):
+        super().closeEvent(event)
+        self.closed.emit(self)
 
 
 class AntennaPatternWidget(QMainWindow):
@@ -42,10 +51,13 @@ class AntennaPatternWidget(QMainWindow):
         self.setWindowTitle("Antenna Pattern Viewer")
         self.resize(1600, 900)
 
+        self.extra_views = []           # (ViewDock, Plot2DWidget) for View > New 2D View
+        self.active_view = None
         self.setup_docks()
         self.setup_menus()
         self.setup_status_bar()
         self.connect_signals()
+        self.set_active_view(self.plot_2d)
 
         # Restore the window geometry and dock arrangement saved on last exit
         self.load_settings()
@@ -111,8 +123,19 @@ class AntennaPatternWidget(QMainWindow):
         # Size constraints - minimum only, no max (auto-sizing)
         self.left_panel_dock.setMinimumWidth(350)
 
+        # Readout: marker table and cursor/mask text of the active 2D view,
+        # under the plots so they keep their full height
+        self.readout_stack = QStackedWidget()
+        self.readout_dock = QDockWidget("Readout", self)
+        self.readout_dock.setObjectName("ReadoutDock")
+        self.readout_dock.setWidget(self.readout_stack)
+        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.readout_dock)
+        self.readout_stack.addWidget(self.plot_2d.plot_widget.detach_readouts())
+        self.resizeDocks([self.readout_dock], [150], Qt.Orientation.Vertical)
+
     def setup_menus(self):
-        """Create menu bar with Help menu."""
+        """Create the File, View and Help menus."""
         menubar = self.menuBar()
 
         # Help menu
@@ -128,6 +151,8 @@ class AntennaPatternWidget(QMainWindow):
         load_session_action.triggered.connect(self.load_session)
         file_menu.addAction(load_session_action)
 
+        self.setup_view_menu(menubar)
+
         help_menu = menubar.addMenu("&Help")
 
         doc_action = QAction("&Documentation", self)
@@ -141,6 +166,123 @@ class AntennaPatternWidget(QMainWindow):
         context_help_action.setStatusTip("Show help for current panel")
         context_help_action.triggered.connect(self.show_context_help)
         help_menu.addAction(context_help_action)
+
+    def setup_view_menu(self, menubar):
+        """View menu: 2D views, frequency stepping, format shortcuts, layout."""
+        view_menu = menubar.addMenu("&View")
+
+        def action(text, shortcut, slot, tip=""):
+            act = QAction(text, self)
+            if shortcut:
+                act.setShortcut(QKeySequence(shortcut))
+            if tip:
+                act.setStatusTip(tip)
+            act.triggered.connect(slot)
+            view_menu.addAction(act)
+            return act
+
+        self.new_view_action = action("&New 2D View", "Ctrl+Shift+N", lambda: self.add_2d_view(),
+                                      "Open another 2D view beside the first, with its own format")
+        view_menu.addSeparator()
+        view_panel = self.left_panel.view_panel
+        action("&Next Frequency", "Alt+Right", lambda: view_panel.step_frequency(1))
+        action("&Previous Frequency", "Alt+Left", lambda: view_panel.step_frequency(-1))
+        action("Play / Pause &Frequencies", "Alt+P", view_panel.toggle_frequency_play)
+        action("Cycle &X-Axis", "Ctrl+Shift+X", view_panel.cycle_x_axis)
+
+        formats = view_menu.addMenu("&Format")
+        self.format_actions = []
+        for i in range(9):
+            act = QAction(f"Format {i + 1}", self)
+            act.setShortcut(QKeySequence(f"Ctrl+{i + 1}"))
+            act.triggered.connect(lambda _c=False, k=i: view_panel.select_format_index(k))
+            formats.addAction(act)
+            self.format_actions.append(act)
+        formats.aboutToShow.connect(self._name_format_actions)
+        self._name_format_actions()
+
+        view_menu.addSeparator()
+        view_menu.addAction(self.readout_dock.toggleViewAction())
+        labels = QAction("Sidebar &Labels", self)
+        labels.setCheckable(True)
+        labels.setChecked(self.left_panel.icon_sidebar.labels_visible)
+        labels.toggled.connect(self.left_panel.icon_sidebar.set_labels_visible)
+        view_menu.addAction(labels)
+        action("&Reset Layout", "", self.reset_to_default_layout,
+               "Put the docks back where they start")
+
+    def _name_format_actions(self):
+        """Label Ctrl+1 … Ctrl+9 with the formats of the current X-axis."""
+        combo = self.left_panel.view_panel.plot_format_combo
+        for i, act in enumerate(self.format_actions):
+            if i < combo.count():
+                act.setText(combo.itemText(i))
+                act.setVisible(True)
+            else:
+                act.setVisible(False)
+
+    # ------------------------------------------------------------ 2D views
+    def all_2d_views(self):
+        return [self.plot_2d] + [view for _dock, view in self.extra_views]
+
+    def add_2d_view(self, params=None):
+        """Open a 2D view beside the others, starting from the active view's settings."""
+        n = len(self.extra_views) + 2
+        source = self.active_view or self.plot_2d
+        view = Plot2DWidget(self.data_model, primary=False, title=f"2D View {n}",
+                            params=params if params is not None else source.params())
+        dock = ViewDock(f"2D View {n}", self)
+        dock.setObjectName(f"Plot2DDock{n}")
+        dock.setWidget(view)
+        dock.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        # Beside the tabbed plots, not in their tab group (splitDockWidget
+        # on a tabbed dock pulls it out of its tabs)
+        if self.extra_views:
+            self.splitDockWidget(self.extra_views[-1][0], dock, Qt.Orientation.Horizontal)
+        else:
+            self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, dock,
+                               Qt.Orientation.Horizontal)
+        self.plot_2d_dock.raise_()
+        self.extra_views.append((dock, view))
+        self.readout_stack.addWidget(view.plot_widget.detach_readouts())
+        view.activated.connect(self.set_active_view)
+        view.plot_widget.error_occurred.connect(self.show_plot_error)
+        dock.closed.connect(self._on_view_closed)
+        self.set_active_view(view)
+        return view
+
+    def _on_view_closed(self, dock):
+        for entry in list(self.extra_views):
+            if entry[0] is dock:
+                self.extra_views.remove(entry)
+                view = entry[1]
+                self.readout_stack.removeWidget(view.plot_widget.readouts)
+                view.plot_widget.readouts.deleteLater()
+                if self.active_view is view:
+                    self.active_view = None
+                    self.set_active_view(self.plot_2d)
+                else:
+                    self._mark_active_view()
+
+    def set_active_view(self, view):
+        """Make the View panel edit ``view`` and show its readouts."""
+        if view is None:
+            view = self.plot_2d
+        changed = view is not self.active_view
+        self.active_view = view
+        self.left_panel.set_active_view(view)
+        self.readout_stack.setCurrentWidget(view.plot_widget.readouts)
+        self._mark_active_view()
+        if changed and len(self.all_2d_views()) > 1:
+            self.status_message.emit(f"The View panel now edits {view.title}")
+
+    def _mark_active_view(self):
+        several = len(self.all_2d_views()) > 1
+        for view in self.all_2d_views():
+            view.set_active_indicator(view is self.active_view, several)
+
+    def show_plot_error(self, text):
+        self.status_bar.showMessage(text, 10000)
 
     def setup_status_bar(self):
         """Create status bar."""
@@ -156,6 +298,8 @@ class AntennaPatternWidget(QMainWindow):
 
         # Status messages
         self.status_message.connect(self.status_bar.showMessage)
+        self.plot_2d.plot_widget.error_occurred.connect(self.show_plot_error)
+        self.plot_2d.activated.connect(self.set_active_view)
 
         # Connect near field calculation signal to plot widget
         self.left_panel.nearfield_calculated.connect(self.on_nearfield_calculated)
@@ -167,8 +311,13 @@ class AntennaPatternWidget(QMainWindow):
 
     def reset_layout(self):
         """Reset dock layout to default."""
+        # Extra 2D views go; the first view stays
+        for dock, _view in list(self.extra_views):
+            dock.close()
+
         # Remove all docks
         self.removeDockWidget(self.left_panel_dock)
+        self.removeDockWidget(self.readout_dock)
         self.removeDockWidget(self.plot_2d_dock)
         self.removeDockWidget(self.plot_3d_dock)
         self.removeDockWidget(self.data_dock)
@@ -176,6 +325,8 @@ class AntennaPatternWidget(QMainWindow):
 
         # Re-add in default configuration
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.left_panel_dock)
+        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.readout_dock)
+        self.readout_dock.setVisible(True)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.plot_2d_dock)
         self.tabifyDockWidget(self.plot_2d_dock, self.plot_3d_dock)
         self.tabifyDockWidget(self.plot_2d_dock, self.data_dock)

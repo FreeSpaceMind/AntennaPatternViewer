@@ -8,8 +8,8 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QListWidget,
     QListWidgetItem, QMenu, QSizePolicy, QAbstractItemView
 )
-from PyQt6.QtCore import pyqtSignal, Qt
-from PyQt6.QtGui import QColor, QBrush, QFont
+from PyQt6.QtCore import pyqtSignal, Qt, QSettings
+from PyQt6.QtGui import QColor, QBrush, QFont, QIcon, QPixmap
 
 
 class PatternListWidget(QWidget):
@@ -20,7 +20,7 @@ class PatternListWidget(QWidget):
     - Vertical list of patterns (handles many patterns well)
     - Collapsible to save space
     - Active pattern highlighted
-    - Checkbox for comparison selection
+    - Checkbox for comparison selection, and each pattern's comparison colour
     - Click to set active
     - Right-click context menu for actions
     - [+] button to open file dialog
@@ -43,6 +43,10 @@ class PatternListWidget(QWidget):
 
         self.setup_ui()
         self.connect_signals()
+        if not QSettings('AntennaPatternViewer', 'ViewPanel').value('pattern_list_expanded', True,
+                                                                   type=bool):
+            self.toggle_expanded()
+            self.is_expanded = False
 
     def setup_ui(self):
         """Setup the list UI."""
@@ -119,6 +123,7 @@ class PatternListWidget(QWidget):
         self.list_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list_widget.customContextMenuRequested.connect(self.show_context_menu)
         self.list_widget.itemClicked.connect(self.on_item_clicked)
+        self.list_widget.itemChanged.connect(self._on_item_changed)
         self.list_widget.setStyleSheet("""
             QListWidget {
                 border: 1px solid palette(mid);
@@ -148,8 +153,10 @@ class PatternListWidget(QWidget):
         self.data_model.comparison_set_changed.connect(self.on_comparison_changed)
 
     def toggle_expanded(self):
-        """Toggle between expanded and collapsed states."""
+        """Toggle between expanded and collapsed states (remembered)."""
         self.is_expanded = not self.is_expanded
+        QSettings('AntennaPatternViewer', 'ViewPanel').setValue('pattern_list_expanded',
+                                                                self.is_expanded)
         self.list_widget.setVisible(self.is_expanded)
         self.update_header()
         self.update_height()
@@ -175,59 +182,93 @@ class PatternListWidget(QWidget):
             self.setFixedHeight(total_height)
 
     def refresh_list(self):
-        """Refresh the pattern list from data model."""
-        # Get current state
-        instances = self.data_model.get_all_instances()
-        active_instance = self.data_model.get_active_instance()
-        active_id = active_instance.instance_id if active_instance else None
-        comparison_ids = {inst.instance_id for inst in self.data_model.get_comparison_instances()}
-
-        # Clear and rebuild
-        self.list_widget.clear()
-        self._items.clear()
-
-        for instance in instances:
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.UserRole, instance.instance_id)
-
-            # Build display text with status indicators
-            prefix = ""
-            if instance.instance_id == active_id:
-                prefix += "✓ "
-            if instance.instance_id in comparison_ids:
-                prefix += "◆ "
-
-            item.setText(f"{prefix}{instance.display_name}")
-            item.setToolTip(instance.display_name)
-
-            # Style based on state
-            self._apply_item_style(item, instance.instance_id == active_id,
-                                  instance.instance_id in comparison_ids)
-
-            self.list_widget.addItem(item)
-            self._items[instance.instance_id] = item
-
-        # Select active item
-        if active_id and active_id in self._items:
-            self._items[active_id].setSelected(True)
-
+        """Rebuild the list from the data model."""
+        self.list_widget.blockSignals(True)
+        try:
+            self.list_widget.clear()
+            self._items.clear()
+            for instance in self.data_model.get_all_instances():
+                item = QListWidgetItem()
+                item.setData(Qt.ItemDataRole.UserRole, instance.instance_id)
+                self.list_widget.addItem(item)
+                self._items[instance.instance_id] = item
+        finally:
+            self.list_widget.blockSignals(False)
+        self._render()
         self.update_header()
         self.update_height()
+
+    @staticmethod
+    def _swatch(color: str) -> QIcon:
+        pixmap = QPixmap(12, 12)
+        pixmap.fill(QColor(color or '#999999'))
+        return QIcon(pixmap)
+
+    def _render(self):
+        """
+        Show each pattern's state: the active one in bold with a ✓, the
+        others with a checkbox for the comparison, all with their colour.
+        """
+        active = self.data_model.get_active_instance()
+        active_id = active.instance_id if active else None
+        comparison_ids = {inst.instance_id for inst in self.data_model.get_comparison_instances()}
+        self.list_widget.blockSignals(True)
+        try:
+            for iid, item in self._items.items():
+                inst = self.data_model.get_instance(iid)
+                if inst is None:
+                    continue
+                is_active = iid == active_id
+                item.setIcon(self._swatch(getattr(inst, 'color', None)))
+                flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                if is_active:
+                    item.setText(f"✓ {inst.display_name}")
+                    item.setData(Qt.ItemDataRole.CheckStateRole, None)
+                    item.setToolTip(f"{inst.display_name} (active; always drawn)")
+                else:
+                    flags |= Qt.ItemFlag.ItemIsUserCheckable
+                    item.setText(inst.display_name)
+                    item.setCheckState(Qt.CheckState.Checked if iid in comparison_ids
+                                       else Qt.CheckState.Unchecked)
+                    item.setToolTip(f"{inst.display_name}: tick to overlay it on the active "
+                                    "pattern; the swatch is its comparison colour")
+                item.setFlags(flags)
+                self._apply_item_style(item, is_active, iid in comparison_ids)
+                if is_active:
+                    item.setSelected(True)
+        finally:
+            self.list_widget.blockSignals(False)
+
+    def _on_item_changed(self, item: QListWidgetItem):
+        """A comparison checkbox was ticked or cleared."""
+        instance_id = item.data(Qt.ItemDataRole.UserRole)
+        if not instance_id or not (item.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return
+        in_comparison = instance_id in {i.instance_id for i in self.data_model.get_comparison_instances()}
+        checked = item.checkState() == Qt.CheckState.Checked
+        if checked and not in_comparison:
+            self.data_model.add_to_comparison(instance_id)
+        elif not checked and in_comparison:
+            self.data_model.remove_from_comparison(instance_id)
 
     def _apply_item_style(self, item: QListWidgetItem, is_active: bool, in_comparison: bool):
         """Apply styling to a list item based on its state."""
         font = QFont()
-
-        if is_active:
-            font.setBold(True)
-            item.setBackground(QBrush(QColor("#cce5ff")))
-        elif in_comparison:
-            item.setForeground(QBrush(QColor("#0064c8")))
-        else:
-            item.setBackground(QBrush())
-            item.setForeground(QBrush())
-
+        font.setBold(is_active)
         item.setFont(font)
+        item.setBackground(QBrush(QColor("#cce5ff")) if is_active else QBrush())
+        item.setForeground(QBrush())
+
+    def _choose_color(self, instance_id: str):
+        from PyQt6.QtWidgets import QColorDialog
+
+        inst = self.data_model.get_instance(instance_id)
+        if inst is None:
+            return
+        color = QColorDialog.getColor(QColor(inst.color or '#1f77b4'), self,
+                                      f"Comparison colour for {inst.display_name}")
+        if color.isValid():
+            self.data_model.set_instance_color(instance_id, color.name())
 
     def _combine(self, instance_id: str):
         """Open the arithmetic dialog with this pattern as A."""
@@ -253,49 +294,11 @@ class PatternListWidget(QWidget):
 
     def on_active_changed(self, instance):
         """Handle active instance change."""
-        active_id = instance.instance_id if instance else None
-        comparison_ids = {inst.instance_id for inst in self.data_model.get_comparison_instances()}
-
-        for iid, item in self._items.items():
-            is_active = (iid == active_id)
-            in_comparison = (iid in comparison_ids)
-
-            # Update text prefix
-            inst = self.data_model.get_instance(iid)
-            if inst:
-                prefix = ""
-                if is_active:
-                    prefix += "✓ "
-                if in_comparison:
-                    prefix += "◆ "
-                item.setText(f"{prefix}{inst.display_name}")
-
-            self._apply_item_style(item, is_active, in_comparison)
-
-            if is_active:
-                item.setSelected(True)
+        self._render()
 
     def on_comparison_changed(self, comparison_ids: list):
         """Handle comparison set change."""
-        comparison_set = set(comparison_ids)
-        active_instance = self.data_model.get_active_instance()
-        active_id = active_instance.instance_id if active_instance else None
-
-        for iid, item in self._items.items():
-            is_active = (iid == active_id)
-            in_comparison = (iid in comparison_set)
-
-            # Update text prefix
-            inst = self.data_model.get_instance(iid)
-            if inst:
-                prefix = ""
-                if is_active:
-                    prefix += "✓ "
-                if in_comparison:
-                    prefix += "◆ "
-                item.setText(f"{prefix}{inst.display_name}")
-
-            self._apply_item_style(item, is_active, in_comparison)
+        self._render()
 
     def show_context_menu(self, pos):
         """Show context menu for a pattern item."""
@@ -329,6 +332,9 @@ class PatternListWidget(QWidget):
             add_comp_action.triggered.connect(
                 lambda: self.data_model.add_to_comparison(instance_id)
             )
+
+        color_action = menu.addAction("Comparison Colour…")
+        color_action.triggered.connect(lambda: self._choose_color(instance_id))
 
         menu.addSeparator()
 

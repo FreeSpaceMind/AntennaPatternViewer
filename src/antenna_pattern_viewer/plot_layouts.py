@@ -384,7 +384,10 @@ def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component=
                 set_trace_name(line, label)
             continue
         series = pattern_metric(pattern, metric, component, options)
-        palette = _line_colors(colors, len(series) if len(series) > 1 else len(patterns))
+        # Several quantities per pattern: one colour per quantity (the
+        # pattern colours would collide), one line style per pattern
+        palette = (_line_colors(None if multi else colors, len(series)) if len(series) > 1
+                   else _line_colors(colors, len(patterns)))
         for j, (quantity, values) in enumerate(series):
             if len(series) > 1:
                 color, style = palette[j], LINESTYLES[k % len(LINESTYLES)]

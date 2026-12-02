@@ -70,15 +70,25 @@ def collect_session(main_window) -> Dict[str, Any]:
             'active': active is not None and inst.instance_id == active.instance_id,
             'notes': getattr(inst, 'notes', ''),
             'derived_from': _jsonable(getattr(inst, 'derived_from', None)),
+            'color': getattr(inst, 'color', None),
         })
 
-    plot_widget = main_window.findChild(PlotWidget)
+    plot_widget = (main_window.plot_2d.plot_widget if hasattr(main_window, 'plot_2d')
+                   else main_window.findChild(PlotWidget))
     view_panel = main_window.findChild(ViewPanel)
+    # The panel shows the view it edits; the session keeps the first view's
+    # settings there and each extra view's alongside
+    left = getattr(main_window, 'left_panel', None)
+    panel_params = (_jsonable(main_window.plot_2d.params()) if hasattr(main_window, 'plot_2d')
+                    else (_jsonable(view_panel.get_current_parameters()) if view_panel else {}))
+    extra_views = [_jsonable(view.params())
+                   for _dock, view in getattr(main_window, 'extra_views', [])]
     data = {
         'version': SESSION_VERSION,
         'instances': instances,
         'view_params': _jsonable(model.get_all_view_params()),
-        'view_panel': _jsonable(view_panel.get_current_parameters()) if view_panel else {},
+        'view_panel': panel_params,
+        'extra_views': extra_views,
         'plot_styles': {key: style.to_dict() for key, style in plot_widget.styles.items()}
                        if plot_widget else {},
         'masks': [m.to_dict() for m in plot_widget.masks] if plot_widget else [],
@@ -126,7 +136,8 @@ def restore_session(main_window, data: Dict[str, Any],
 
     model = main_window.data_model
     file_manager = main_window.findChild(FileManagerWidget)
-    plot_widget = main_window.findChild(PlotWidget)
+    plot_widget = (main_window.plot_2d.plot_widget if hasattr(main_window, 'plot_2d')
+                   else main_window.findChild(PlotWidget))
     view_panel = main_window.findChild(ViewPanel)
 
     # Window and plot settings do not depend on the files
@@ -170,6 +181,8 @@ def restore_session(main_window, data: Dict[str, Any],
             inst = queue.pop(0)
             inst.display_name = entry.get('display_name') or inst.display_name
             inst.notes = entry.get('notes', '')
+            if entry.get('color'):
+                inst.color = entry['color']
             inst.view_params = dict(entry.get('view_params') or {})
             inst.processed_pattern = None
             states[inst.instance_id] = dict(entry.get('processing_state') or {})
@@ -217,6 +230,8 @@ def restore_session(main_window, data: Dict[str, Any],
                 logger.warning("Derived pattern %s could not be rebuilt: %s", entry.get('display_name'), e)
                 continue
             by_name[inst.display_name] = inst
+            if entry.get('color'):
+                inst.color = entry['color']
             inst.view_params = dict(entry.get('view_params') or {})
             states[inst.instance_id] = dict(entry.get('processing_state') or {})
             if entry.get('in_comparison'):
@@ -226,8 +241,16 @@ def restore_session(main_window, data: Dict[str, Any],
         if derived_active is not None:
             apply_states(derived_active)
 
+        if hasattr(main_window, 'set_active_view'):
+            for dock, _view in list(getattr(main_window, 'extra_views', [])):
+                dock.close()
+            main_window.set_active_view(main_window.plot_2d)
         if view_panel is not None:
             view_panel.apply_parameters(data.get('view_panel') or {})
+        if hasattr(main_window, 'add_2d_view'):
+            for params in data.get('extra_views') or []:
+                main_window.add_2d_view(dict(params))
+            main_window.set_active_view(main_window.plot_2d)
         if on_done is not None:
             on_done(missing)
 
