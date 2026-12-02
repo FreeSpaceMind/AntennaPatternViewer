@@ -1,7 +1,7 @@
 """
 Data-tip hover and delta cursors for 1D axes.
 
-The x value is read as theta (degrees) or frequency (MHz), whichever the
+The x value is read as theta (degrees) or frequency (in the plot's unit), whichever the
 plot on screen is drawn against; see ``set_x_axis``.
 
 Hovering shows the nearest sample of the nearest trace. A left click pins
@@ -46,8 +46,11 @@ class CursorTracker:
         self.x_symbol, self.x_unit = X_FORMATS['theta']
 
     def set_x_axis(self, x_axis: str):
-        """Name the x value for the plot on screen ('theta' or 'frequency')."""
+        """Name the x value for the plot on screen ('theta', 'frequency' or 'gain')."""
         symbol_unit = X_FORMATS.get(x_axis, X_FORMATS['theta'])
+        if x_axis == 'frequency':
+            from .units import frequency_unit
+            symbol_unit = ('f', f" {frequency_unit()}")
         if symbol_unit != (self.x_symbol, self.x_unit):
             self.x_symbol, self.x_unit = symbol_unit
             self.clear()            # pinned values belong to the other axis

@@ -202,14 +202,14 @@ class TestFrequencyMasks:
     def test_mirror_only_against_theta(self):
         from antenna_pattern_viewer.spec_mask import SpecMask
 
-        mask = SpecMask(points=[(9000, 0), (11000, 0)], mirror=True, axis='frequency')
-        assert mask.curve()[0].tolist() == [9000.0, 11000.0]
+        mask = SpecMask(points=[(9e9, 0), (11e9, 0)], mirror=True, axis='frequency')
+        assert mask.curve(1e6)[0].tolist() == [9000.0, 11000.0]
 
     def test_drawn_only_on_its_axis_and_reported_in_mhz(self, widget):
         from antenna_pattern_viewer.spec_mask import SpecMask
 
         band = SpecMask(name='min gain', kind='lower', axis='frequency',
-                        points=[(8000.0, 5.0), (12000.0, 5.0)])
+                        points=[(8e9, 5.0), (12e9, 5.0)])
         widget.set_masks([band, SpecMask(name='env', points=[(0, 0), (90, -20)])])
         widget.update_plot(pattern=make_pattern(freqs=FREQS), **base())
         assert widget._mask_artists
@@ -221,11 +221,21 @@ class TestFrequencyMasks:
     def test_csv_round_trip(self, tmp_path):
         from antenna_pattern_viewer.spec_mask import SpecMask, read_mask_csv, write_mask_csv
 
-        mask = SpecMask(name='band', axis='frequency', points=[(9000.0, 3.0), (11000.0, 4.0)])
-        write_mask_csv(mask, tmp_path / 'm.csv')
-        assert (tmp_path / 'm.csv').read_text().startswith('frequency_mhz')
-        again = read_mask_csv(tmp_path / 'm.csv', axis='frequency')
+        mask = SpecMask(name='band', axis='frequency', points=[(9e9, 3.0), (11e9, 4.0)])
+        write_mask_csv(mask, tmp_path / 'm.csv', unit='GHz')
+        text = (tmp_path / 'm.csv').read_text()
+        assert text.startswith('frequency_ghz') and '9.0,3.0' in text
+        again = read_mask_csv(tmp_path / 'm.csv', axis='frequency', unit='MHz')   # header wins
         assert again.points == mask.points and again.axis == 'frequency'
+        (tmp_path / 'plain.csv').write_text("9000,3\n11000,4\n")
+        assert read_mask_csv(tmp_path / 'plain.csv', axis='frequency', unit='MHz').points == mask.points
+
+    def test_old_frequency_masks_were_mhz(self):
+        from antenna_pattern_viewer.spec_mask import SpecMask
+
+        old = SpecMask.from_dict({'axis': 'frequency', 'points': [[9000, 1], [11000, 1]]})
+        assert old.points == [(9e9, 1.0), (11e9, 1.0)]
+        assert SpecMask.from_dict(old.to_dict()).points == old.points
 
     def test_dialog_makes_new_masks_against_the_plot_axis(self, widget, monkeypatch):
         from antenna_pattern_viewer.dialogs.mask_dialog import MaskDialog, MaskPointsDialog
@@ -237,8 +247,8 @@ class TestFrequencyMasks:
         mask = widget.mask_dialog.masks()[0]
         assert mask.axis == 'frequency' and mask.kind == 'lower'
         lo, hi = widget._data_axes[0].get_xlim()        # drawing the mask kept the x range
-        assert mask.points[0][0] == pytest.approx(lo, abs=0.1)
-        assert mask.points[1][0] == pytest.approx(hi, abs=0.1)
+        assert mask.points[0][0] == pytest.approx(lo * 1e6, abs=1e5)   # stored in Hz
+        assert mask.points[1][0] == pytest.approx(hi * 1e6, abs=1e5)
 
 
 class TestPanel:
@@ -295,3 +305,98 @@ class TestPanel:
         settings.vertices_edit.setText('0, 0; 1')
         settings.vertices_edit.editingFinished.emit()
         assert settings.region() == before and settings.message.isVisibleTo(settings)
+
+
+class TestFrequencyUnits:
+    def test_plots_follow_the_unit(self, widget):
+        from antenna_pattern_viewer.units import set_frequency_unit
+
+        set_frequency_unit('GHz')
+        widget.update_plot(pattern=make_pattern(freqs=FREQS), **base())
+        ax = widget._data_axes[0]
+        assert ax.get_xlabel() == 'Frequency (GHz)'
+        assert np.allclose(ax.get_lines()[0].get_xdata(), FREQS / 1e9)
+        widget.update_plot(pattern=make_pattern(freqs=FREQS),
+                           **base(plot_format='1d_cut', frequencies=[8e9, 12e9]))
+        assert 'f=12 GHz' in widget._data_axes[0].get_lines()[1].get_label()
+
+    def test_markers_and_masks_keep_their_place(self, widget):
+        from antenna_pattern_viewer.pattern_markers import Marker, MarkerConfig
+        from antenna_pattern_viewer.spec_mask import SpecMask
+        from antenna_pattern_viewer.units import set_frequency_unit
+
+        widget.set_marker_config(MarkerConfig(markers=[Marker(kind='point', axis='frequency',
+                                                              x=10e9)]))
+        widget.set_masks([SpecMask(name='min', kind='lower', axis='frequency',
+                                   points=[(8e9, 100.0), (12e9, 100.0)])])
+        widget.markers_check.setChecked(True)
+        widget.update_plot(pattern=make_pattern(freqs=FREQS), **base())
+        mhz_value = widget.marker_readout.rows()[0][4]
+        assert widget.marker_readout.rows()[0][3] == '10000.00 MHz'
+        assert 'MHz' in widget._mask_text
+        set_frequency_unit('GHz')
+        widget.frequency_unit_changed()
+        row = widget.marker_readout.rows()[0]
+        assert row[3] == '10.00 GHz' and row[4] == mhz_value
+        assert 'GHz' in widget._mask_text and 'violated' in widget._mask_text
+        assert widget.marker_config.markers[0].position_text() == '10'
+        assert widget.cursors._x(10.0) == 'f = 10.00 GHz'
+
+    def test_old_marker_configs_were_mhz(self):
+        from antenna_pattern_viewer.pattern_markers import MarkerConfig
+
+        old = {'version': 2, 'markers': [{'kind': 'max', 'axis': 'frequency', 'x_min': 9000.0,
+                                          'x_max': 11000.0},
+                                         {'kind': 'point', 'axis': 'theta', 'x': 10.0}]}
+        config = MarkerConfig.from_dict(old)
+        assert (config.markers[0].x_min, config.markers[0].x_max) == (9e9, 11e9)
+        assert config.markers[1].x == 10.0
+        assert MarkerConfig.from_dict(config.to_dict()).markers[0].x_min == 9e9
+
+    def test_limits_against_frequency_are_dropped_on_a_unit_change(self, widget):
+        from antenna_pattern_viewer.units import set_frequency_unit
+
+        widget.update_plot(pattern=make_pattern(freqs=FREQS), **base())
+        widget.x_phi_min_edit.setText('9000')
+        widget.save_current_axis_limits(widget.current_limits_key)
+        set_frequency_unit('GHz')
+        widget.frequency_unit_changed()
+        assert widget.x_phi_min_edit.text() == ''
+        assert widget._data_axes[0].get_xlim()[1] < 20
+
+
+class TestStatisticOver:
+    def test_explicit_choice(self, widget):
+        widget.update_plot(pattern=make_pattern(freqs=FREQS),
+                           **base(plot_format='1d_cut', frequencies=[8e9, 9e9, 10e9],
+                                  phi_angles=[0.0, 90.0]),
+                           statistics_enabled=True, options={'statistic_over': 'frequency'})
+        line = widget._data_axes[0].get_lines()[0]
+        assert 'Frequencies (3)' in line.get_label()
+        widget.update_plot(pattern=make_pattern(freqs=FREQS),
+                           **base(plot_format='1d_cut', frequencies=[8e9, 9e9, 10e9],
+                                  phi_angles=[0.0, 90.0]),
+                           statistics_enabled=True, options={'statistic_over': 'phi'})
+        assert 'φ angles (2)' in widget._data_axes[0].get_lines()[0].get_label()
+
+    def test_panel_choice_and_old_sessions(self, qapp, model):
+        from antenna_pattern_viewer.widgets.view_panel import ViewPanel
+
+        panel = ViewPanel(model)
+        p = make_pattern(freqs=FREQS)
+        model.set_pattern(p)
+        panel.on_pattern_loaded(p)
+        panel.set_plot_format('1d_cut')
+        panel.enable_statistics.setChecked(True)
+        assert panel.statistic_over_row.isVisibleTo(panel)
+        assert panel.get_current_parameters()['statistic_over'] == 'phi'
+        panel.statistic_over_combo.setCurrentIndex(1)
+        assert 'frequencies' in panel.statistics_hint.text()
+        # A session saved before the choice: several frequencies, one cut
+        panel.apply_parameters({'statistics_enabled': True, 'selected_frequencies': [8e9, 9e9],
+                                'selected_phi': [0.0]})
+        assert panel.get_statistic_over() == 'frequency'
+        panel.apply_parameters({'selected_frequencies': [8e9], 'selected_phi': [0.0, 90.0]})
+        assert panel.get_statistic_over() == 'phi'
+        panel.set_plot_format('freq_cut')
+        assert not panel.statistic_over_row.isVisibleTo(panel)

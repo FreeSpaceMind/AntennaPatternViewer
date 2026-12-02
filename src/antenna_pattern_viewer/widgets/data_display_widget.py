@@ -29,18 +29,6 @@ class DataDisplayWidget(QWidget):
         info_group.setLayout(info_layout)
         layout.addWidget(info_group)
         
-        # Statistics group (placeholder)
-        stats_group = QGroupBox("Statistics")
-        stats_layout = QVBoxLayout()
-        
-        stats_label = QLabel("Statistics display coming soon")
-        stats_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        stats_label.setStyleSheet("color: #666; padding: 10px;")
-        stats_layout.addWidget(stats_label)
-        
-        stats_group.setLayout(stats_layout)
-        layout.addWidget(stats_group)
-        
         # Add stretch to push everything to top
         layout.addStretch()
     

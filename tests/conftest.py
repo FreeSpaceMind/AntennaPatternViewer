@@ -18,6 +18,16 @@ from farfield_spherical.polarization import polarization_xy2tp
 FREQS = np.array([8e9, 10e9])
 
 
+@pytest.fixture(autouse=True)
+def frequency_unit_mhz():
+    """Plots draw frequencies in MHz unless a test sets otherwise; restore after."""
+    from antenna_pattern_viewer.units import set_frequency_unit
+
+    set_frequency_unit('MHz')
+    yield
+    set_frequency_unit('MHz')
+
+
 @pytest.fixture(scope="session")
 def qapp():
     """A single QApplication for the whole session."""

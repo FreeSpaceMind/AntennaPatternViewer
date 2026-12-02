@@ -12,7 +12,8 @@ ranges with an optional step, in the displayed units::
     8 to 12 step 0.5     the same
     all                  everything
 
-The frequency selector can show MHz or GHz (remembered between sessions)
+The frequency selector can show MHz or GHz (remembered between sessions;
+the main window draws its plots in the same unit)
 and has a stepper: previous / next frequency, a slider, and play, which
 steps through the band on a timer.
 """
@@ -90,6 +91,7 @@ class ValueSelector(QGroupBox):
     ``list`` is the underlying QListWidget.
     """
     selection_changed = pyqtSignal()
+    unit_changed = pyqtSignal(str)          # the frequency selector's unit, 'MHz' or 'GHz'
 
     def __init__(self, title: str, kind: str, parent=None):
         super().__init__(title, parent)
@@ -271,6 +273,7 @@ class ValueSelector(QGroupBox):
             self.unit_combo.setCurrentText(unit)
             self.unit_combo.blockSignals(False)
         self.set_values(self._values, rows)
+        self.unit_changed.emit(unit)
 
     # ---------------------------------------------------------------- actions
     def apply_entry(self):

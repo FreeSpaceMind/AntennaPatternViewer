@@ -29,6 +29,7 @@ from farfield_spherical import FarFieldSpherical, find_nearest
 
 from .pattern_markers import analyze_cut
 from .plotting import _component_values, _line_colors, finish_layout, plot_pattern_cut
+from .units import freq_axis_label, freq_scale, freq_text
 
 SWEEP_METRICS: Dict[str, str] = {
     'peak_gain': 'Peak gain (dBi)',
@@ -126,7 +127,7 @@ def plot_polar_cut(pattern: FarFieldSpherical, frequencies, phi, value_type='gai
             if len(freq_idx) == 1:
                 label = f"φ={phi_value:.1f}°"
             else:
-                label = f"{work.frequencies[fi] / 1e6:.1f} MHz, φ={phi_value:.1f}°"
+                label = f"{freq_text(work.frequencies[fi])}, φ={phi_value:.1f}°"
             ax.plot(angle, data_main[fi, :, pj], '-', color=color, label=label)
             if data_cross is not None:
                 ax.plot(angle, data_cross[fi, :, pj], ':', color=color, label=f"{label} (cross)")
@@ -226,7 +227,7 @@ def plot_small_multiples(pattern, frequencies, phi, value_type='gain', component
             plot_pattern_cut(pattern, frequency=frequency, phi=phi, show_cross_pol=show_cross_pol,
                              value_type=value_type, component=component, ax=ax,
                              unwrap_phase=unwrap_phase, normalize=normalize, colors=colors,
-                             title=f"{frequency / 1e6:.1f} MHz")
+                             title=f"{freq_text(frequency)}")
         ax.title.set_fontsize(10)
         if k != 0 and ax.get_legend() is not None:
             ax.get_legend().remove()
@@ -370,7 +371,7 @@ def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component=
         ax = Figure(figsize=(10, 6)).add_subplot(111)
     multi = len(patterns) > 1
     for k, (pattern, name) in enumerate(zip(patterns, labels)):
-        x = np.asarray(pattern.frequencies, dtype=float) / 1e6
+        x = np.asarray(pattern.frequencies, dtype=float) / freq_scale()
         if metric in SWEEP_METRICS:
             phi_idx = _phi_indices(pattern, phi)
             data = sweep_metrics(pattern, phi, component)[metric]
@@ -398,7 +399,7 @@ def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component=
             line = ax.plot(x, values, 'o', linestyle=style, color=color, markersize=4,
                            label=label, gid=name)[0]
             set_trace_name(line, label)
-    ax.set_xlabel('Frequency (MHz)')
+    ax.set_xlabel(freq_axis_label())
     ax.set_ylabel(ALL_METRICS[metric])
     ax.set_title(title or _metric_title(metric, options))
     ax.grid(True, alpha=0.3)
@@ -410,7 +411,7 @@ def plot_metric_sweep(patterns, labels, phi=None, metric='peak_gain', component=
 def plot_frequency_sweep(pattern, phi, metric='peak_gain', component='e_co', ax=None,
                          colors=None, title: Optional[str] = None, options=None,
                          pattern_name: Optional[str] = None):
-    """One pattern's metric against frequency in MHz (see plot_metric_sweep)."""
+    """One pattern's metric against frequency (see plot_metric_sweep)."""
     return plot_metric_sweep([pattern], [pattern_name or 'Pattern'], phi, metric, component,
                              options, ax=ax, colors=colors, title=title)
 
@@ -424,7 +425,7 @@ def plot_coverage_ccdf(patterns, labels, frequencies=None, component='e_co', opt
     or above each level, one trace per selected frequency (and pattern).
     """
     import farfield_spherical as ffs
-    from .plotting import set_trace_name
+    from .plotting import comparison_style, set_trace_name
 
     if ax is None:
         ax = Figure(figsize=(10, 6)).add_subplot(111)
@@ -437,11 +438,16 @@ def plot_coverage_ccdf(patterns, labels, frequencies=None, component='e_co', opt
         for j, fi in enumerate(freq_idx):
             f = float(pattern.frequencies[fi])
             levels, fraction = ffs.gain_ccdf(pattern, region, f, component)
-            where = f"{f / 1e6:.1f} MHz"
+            where = f"{freq_text(f)}"
             trace = f"{name}: {where}" if multi else where
-            label = (name if j == 0 else '_nolegend_') if multi else where
+            several = multi and len(freq_idx) > 1
+            label = (f"{name}, {where}" if several else name) if multi else where
+            if multi and not several and j > 0:
+                label = '_nolegend_'
+            # With several patterns: colour per pattern, line style per frequency
             line = ax.step(levels, 100.0 * fraction, where='post',
-                           color=palette[k if multi else j], label=label, gid=name)[0]
+                           color=palette[k if multi else j], label=label, gid=name,
+                           linestyle=comparison_style(j) if several else '-')[0]
             set_trace_name(line, trace)
     comp = {'e_co': 'co-pol', 'e_cx': 'cross-pol', 'e_theta': 'E-θ', 'e_phi': 'E-φ',
             'total': 'total'}.get(component, component)

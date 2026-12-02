@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from ..spec_mask import (DEFAULT_COLORS, MASK_KINDS, SpecMask, masks_from_json,
-                         masks_to_json, read_mask_csv, MASK_AXES)
+                         masks_to_json, read_mask_csv, MASK_AXES, axis_title, display_scale)
 
 
 class MaskPointsDialog(QDialog):
@@ -47,19 +47,20 @@ class MaskPointsDialog(QDialog):
         form.addRow("", self.mirror_check)
         layout.addLayout(form)
 
-        hint = QLabel("One row per breakpoint: x (θ in degrees, or frequency in MHz) and the "
-                      "limit value. Rows are sorted by x when applied.")
+        hint = QLabel("One row per breakpoint: x (θ in degrees, or a frequency in the plot's "
+                      "unit) and the limit value. Rows are sorted by x when applied.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #666;")
         layout.addWidget(hint)
 
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels([MASK_AXES[mask.axis], "Value"])
+        self.table.setHorizontalHeaderLabels([axis_title(mask.axis), "Value"])
         self.axis_combo.currentIndexChanged.connect(self._axis_changed)
         self.mirror_check.setEnabled(mask.axis == 'theta')
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        scale = display_scale(mask.axis)            # stored Hz, shown in the unit
         for theta, value in mask.points:
-            self._add_row(theta, value)
+            self._add_row(theta / scale, value)
         layout.addWidget(self.table)
 
         row = QHBoxLayout()
@@ -80,7 +81,7 @@ class MaskPointsDialog(QDialog):
 
     def _axis_changed(self):
         axis = self.axis_combo.currentData()
-        self.table.setHorizontalHeaderLabels([MASK_AXES[axis], "Value"])
+        self.table.setHorizontalHeaderLabels([axis_title(axis), "Value"])
         self.mirror_check.setEnabled(axis == 'theta')
         if axis != 'theta':
             self.mirror_check.setChecked(False)
@@ -119,7 +120,8 @@ class MaskPointsDialog(QDialog):
         self._mask.kind = MASK_KINDS[self.kind_combo.currentIndex()]
         self._mask.axis = self.axis_combo.currentData()
         self._mask.mirror = self.mirror_check.isChecked() and self._mask.axis == 'theta'
-        self._mask.points = pts
+        scale = display_scale(self._mask.axis)
+        self._mask.points = [(x * scale, v) for x, v in pts]
         self.accept()
 
     def mask(self) -> SpecMask:
@@ -164,8 +166,9 @@ class MaskDialog(QDialog):
 
         row = QHBoxLayout()
         self.import_btn = QPushButton("Import CSV…")
-        self.import_btn.setToolTip("Two columns: x (theta in degrees, or frequency in MHz for a mask "
-                                   "against frequency) and value. Header optional.")
+        self.import_btn.setToolTip("Two columns: x (theta in degrees, or a frequency in the plot's "
+                                   "unit, or the unit the header names, e.g. frequency_ghz) and "
+                                   "value. Header optional.")
         self.add_btn = QPushButton("Add points…")
         self.edit_btn = QPushButton("Edit…")
         self.remove_btn = QPushButton("Remove")
@@ -243,7 +246,8 @@ class MaskDialog(QDialog):
         if not path:
             return
         try:
-            mask = read_mask_csv(path, axis=self._x_axis)
+            from ..units import frequency_unit
+            mask = read_mask_csv(path, axis=self._x_axis, unit=frequency_unit())
         except (OSError, ValueError) as e:
             QMessageBox.critical(self, "Import Failed", str(e))
             return
@@ -257,11 +261,13 @@ class MaskDialog(QDialog):
 
     def _add_points(self):
         if self._x_axis == 'frequency':
-            lo, hi = self._xlim if self._xlim else (8000.0, 12000.0)
-            # A minimum gain across the band on screen
+            # A minimum gain across the band on screen (stored in Hz)
+            scale = display_scale('frequency')
+            lo, hi = ((self._xlim[0] * scale, self._xlim[1] * scale) if self._xlim
+                      else (8e9, 12e9))
             mask = SpecMask(name=f"Mask {len(self._masks) + 1}", color=self._next_color(),
                             kind='lower', axis='frequency',
-                            points=[(round(lo, 1), 0.0), (round(hi, 1), 0.0)])
+                            points=[(float(lo), 0.0), (float(hi), 0.0)])
         else:
             mask = SpecMask(name=f"Mask {len(self._masks) + 1}", color=self._next_color(),
                             points=[(0.0, 0.0), (30.0, -20.0), (90.0, -30.0)])

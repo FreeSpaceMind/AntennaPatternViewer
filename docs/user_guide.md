@@ -28,7 +28,7 @@ This is the complete panel-by-panel reference guide for AntennaPatternViewer (AP
 ```
 +-------+----------------------------+---------------------------+-------------+
 | Icon  |  Pattern list              | 2D View  (toolbar on top) | 2D View 2   |
-| side- +----------------------------+  [2D View|Data|Near Field]| (optional)  |
+| side- +----------------------------+  [2D|3D|Data|Near Field]  | (optional)  |
 | bar   |  Active panel              +---------------------------+-------------+
 |       |  (Files / View / ...)      | Readout (marker table, cursor and mask text)|
 +-------+----------------------------+---------------------------------------------+
@@ -39,7 +39,7 @@ This is the complete panel-by-panel reference guide for AntennaPatternViewer (AP
 | **Icon Sidebar** | Buttons for the Files, View, Processing, Analysis and Export panels, with a text label under each icon (View > Sidebar Labels turns the labels off for a narrower strip) |
 | **Pattern list** | The loaded patterns, each with its comparison colour and a checkbox that overlays it on the active pattern |
 | **Stacked panels** | One panel at a time, chosen in the sidebar |
-| **2D View** | The main plot, tabbed with Data Display and Near Field (the 3D view is not offered until it is implemented) |
+| **2D View** | The main plot, tabbed with the 3D View, Data Display and Near Field |
 | **Extra 2D views** | View > New 2D View opens another plot beside the first, with its own format; see [Several 2D views](#several-2d-views) |
 | **Readout** | Under the plots: the marker readings table and the cursor and mask text of the 2D view being edited, so the plot keeps its full height. View > Readout shows or hides it; it can be undocked |
 
@@ -205,7 +205,7 @@ The **X-axis** selector decides what the plot is drawn against, and the selectio
 | X-axis | Traces | Selections shown |
 |--------|--------|------------------|
 | **Theta** | One trace per selected frequency and φ cut, against θ (the classic pattern cut) | Frequencies, Phi Cuts (the 2D map uses Frequencies only) |
-| **Frequency** | One trace per selected direction, every selected θ in every selected φ cut, against frequency in MHz over all the pattern's frequencies | Theta Angles, Phi Cuts (Metrics: Phi Cuts for per-cut metrics only) |
+| **Frequency** | One trace per selected direction, every selected θ in every selected φ cut, against frequency (in the chosen frequency unit) over all the pattern's frequencies | Theta Angles, Phi Cuts (Metrics: Phi Cuts for per-cut metrics only) |
 | **Gain level** | The coverage distribution of a region, one trace per frequency | Frequencies |
 
 Processing, comparison, statistics, cursors, styles, axis limits, plot-data export and sessions all work on every axis.
@@ -221,7 +221,7 @@ Each selection group has the same parts:
 | **List** | The samples; click, Ctrl+click or Shift+click. **Hide list** folds it away (remembered) |
 | **Quick buttons** | Frequencies: All, Clear. Theta: Boresight, Clear. Phi: **0/90** and **0/45/90/135** (principal and diagonal planes), All, Clear |
 
-**Frequency units.** The frequency group shows MHz or GHz (the combo in its header; remembered). Plots keep MHz on their frequency axes.
+**Frequency units.** The combo in the frequency group's header chooses MHz or GHz (remembered) for the whole viewer: the list, typed selections, every plot's frequency axis and labels, cursor readings, marker positions and readings, and mask points. Frequencies are stored in Hz, so marker positions and mask points stay where they are when the unit changes; remembered axis limits of the frequency formats are dropped, since they were in the old unit. Sessions and mask sets saved when frequency positions were MHz are converted when they load.
 
 **Stepping through frequencies.** Under the frequency list: ◀ and ▶ (Alt+Left, Alt+Right) select the previous or next single frequency, the slider jumps to any one, and **Play** (Alt+P) steps through the band repeatedly, about two frequencies a second, wrapping at the end. Use it on a θ cut or the 2D map to watch the pattern change across the band.
 
@@ -251,7 +251,7 @@ The component dropdown maps to internal field accessors:
 
 ### Statistics
 
-**Show: Traces / Statistic** in the Plot group replaces the traces with a statistic across them (shown for the formats that support it: 1D Cut, 2D Map and Frequency Response). The statistic options appear under it when Statistic is chosen. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. On the 2D Map format the map shows, at every (θ, φ), the statistic across the selected frequencies: mean, median or RMS of the value, or for **std** and **percentile** the spread (σ, or upper minus lower percentile), with the colour bar labelled accordingly.
+**Show: Traces / Statistic** in the Plot group replaces the traces with a statistic across them (shown for the formats that support it: 1D Cut, 2D Map and Frequency Response). The statistic options appear under it when Statistic is chosen. On the 1D Cut, **Across** chooses what the statistic is taken across: the selected **φ cuts** (at the first selected frequency) or the selected **frequencies** (in the first selected cut). Sessions saved before this choice existed open with the one their plot used: frequencies when several frequencies and a single cut were selected, otherwise cuts. Against frequency the statistic is taken at each frequency across the selected directions (every selected θ in every selected φ cut), for example the mean or the spread of gain over a coverage region across the band. A note under the controls says which set the statistic is taken across. On the 2D Map format the map shows, at every (θ, φ), the statistic across the selected frequencies: mean, median or RMS of the value, or for **std** and **percentile** the spread (σ, or upper minus lower percentile), with the colour bar labelled accordingly.
 
 | Control | Description |
 |---------|-------------|
@@ -276,7 +276,7 @@ Given $N$ selected phi cuts with gain values $G_1(\theta), G_2(\theta), \ldots, 
 
 | Control | Description |
 |---------|-------------|
-| **Overlay comparison patterns** | Checkbox (default: on). Patterns join the comparison set through their checkboxes in the pattern list. When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Each pattern is drawn in its own colour for the selected Component, at every selected frequency (against θ) or over its own frequencies (against frequency, so the patterns need not share a frequency grid). Hovering a trace with Cursors on names its pattern, frequency and cut |
+| **Overlay comparison patterns** | Checkbox (default: on). Patterns join the comparison set through their checkboxes in the pattern list. When enabled and comparison patterns exist, overlays them on the same axes as the active pattern (1D Cut and Frequency Response). Each pattern is drawn in its own colour (its swatch in the pattern list) for the selected Component, at every selected frequency (against θ) or over its own frequencies (against frequency, so the patterns need not share a frequency grid). With several frequencies (against θ, and on the Coverage Distribution) or several directions (against frequency), each gets its own **line style**, the same for every pattern, and its own legend entry such as `horn_A.ffd, 9.5 GHz`; cross-pol then uses the same style, fainter. With one, the legend has one entry per pattern and cross-pol is dashed. Hovering a trace with Cursors on names its pattern, frequency and cut |
 | **Status line** | What the comparison means for the current format: against θ, whether the patterns share frequencies and cuts; against frequency, that each is drawn over its own frequencies; for formats without comparison, that only the active pattern is shown |
 
 **Status label color coding:**
@@ -729,7 +729,7 @@ Computed by FarFieldSpherical on the sided sphere, weighted by solid angle:
 
 **Metric Settings** (View panel; shown only when the view uses them) hold the reflector half-angle, the **coverage region** (a *cone* of a half-angle about a direction; a *θ/φ box*, where φ from > φ to wraps through 0°; or a *u-v polygon* of vertices in sine space, front hemisphere) and the gain threshold. A region is resolved to about half a grid step at its edge. They are saved with the view settings and with a session.
 
-Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Masks are defined in θ and are offered only on the theta formats; markers work on both axes (see Markers), and cursors read the frequency in MHz on the frequency formats.
+Each format keeps its own style and remembered axis limits, so a theta cut and a frequency response never share x limits or titles. Masks and markers are each set against θ or frequency (see Markers and Specification Masks), and cursors read the frequency in the chosen unit on the frequency formats.
 
 **Plot toolbar.** One row above the plot (it wraps onto a second row when the view is narrow):
 
@@ -769,7 +769,7 @@ Legend and grid *visibility* stay on the plot toolbar; the dialog controls how t
 
 | Type | Position column | What it reads |
 |------|-----------------|---------------|
-| **Point at x** | An x value: θ in degrees, or frequency in MHz | The trace value at that x, interpolated between samples |
+| **Point at x** | An x value: θ in degrees, or a frequency in the chosen unit | The trace value at that x, interpolated between samples |
 | **Maximum** / **Minimum** | A search range `low : high` (either end may be blank); blank searches the whole trace | The highest or lowest sample of the trace in the range, so it follows the data rather than a fixed angle: peak gain within ±30°, minimum gain over 9–11 GHz |
 | **Beam analysis** | Beamwidth levels below the peak in dB, e.g. `3, 10` | Peak, beamwidths, first sidelobe and first nulls of a gain cut against θ (choose which under the table). The numbers come from the FarFieldSpherical metrics module, so a marker, a cut-metric sweep and a script agree. A sided cut with its peak at θ = 0 holds half the lobe; its beamwidth is taken as symmetric and labelled "(sym.)" |
 
@@ -811,7 +811,7 @@ The Cartesian projections are resampled from the pattern grid (linear interpolat
 
 **Masks…** on the plot toolbar (1D cut, Amplitude + Phase and Small Multiples, against θ or frequency) opens a floating dialog listing the specification masks. A mask is a piecewise-linear limit in θ and value: an *upper* mask shades the region a trace must stay below (a sidelobe envelope); a *lower* mask shades the region it must stay above (minimum gain over the coverage). Masks come from **Import CSV…** (two columns, θ in degrees and value, header optional, any of comma, semicolon, tab or space as separator) or from **Add points…**, which opens a small table of breakpoints. A mask can be mirrored about θ = 0 so only one side needs defining. Colour is picked by double-clicking the Colour cell; Visible toggles a mask without deleting it. **Save set…** and **Load set…** exchange the whole list as JSON.
 
-**Against frequency.** Each mask is *against* θ (degrees) or frequency (MHz), chosen in the points editor and shown in the Against column; masks saved before this option are θ masks. A mask is drawn only on plots against its own axis, so a minimum-gain-over-band mask appears on the Frequency Response, Amplitude + Phase and Small Multiples formats against frequency and a sidelobe envelope on the θ cuts. A new mask is made against the plot on screen (on a frequency plot: a lower limit across the band on screen); a CSV import's first column is read in that axis's units. Mirroring applies to θ masks only.
+**Against frequency.** Each mask is *against* θ (degrees) or frequency (in the chosen unit), chosen in the points editor and shown in the Against column; masks saved before this option are θ masks. A mask is drawn only on plots against its own axis, so a minimum-gain-over-band mask appears on the Frequency Response, Amplitude + Phase and Small Multiples formats against frequency and a sidelobe envelope on the θ cuts. A new mask is made against the plot on screen (on a frequency plot: a lower limit across the band on screen); a CSV import's first column is read in that axis's units: degrees, or the frequency unit the header names (`frequency_ghz`, `frequency_mhz`, `Hz`…) or else the chosen unit. Mirroring applies to θ masks only.
 
 Every visible mask is drawn on each cut panel and appears in the legend. The readout under the strip reports, per mask, either the smallest margin to any plotted trace or the worst violation with the trace, the excess in dB and the angle. Values are read from the plotted traces, so normalization and processing are respected. Masks are not traces: the data export, the Series table, markers and cursors ignore them. Masks are saved with a session.
 
@@ -825,17 +825,12 @@ The far-field pattern as a surface: the radius is the value above a floor and th
 
 ### Near Field
 
-Shows a near-field evaluation from the Analysis panel as a colour map of the chosen component, spherical or planar. **Style…** and **Export…** work as on the 2D view, with the view's own remembered style, and the figure keeps a tight layout so the colorbar label and title are never clipped.
+Shows a near-field evaluation from the Analysis panel as a colour map of the chosen component, spherical or planar. It is populated after **Calculate Near Field** in the Analysis panel with valid SWE data. **Style…** and **Export…** work as on the 2D view, with the view's own remembered style, and the figure keeps a tight layout so the colorbar label and title are never clipped.
 
 ### Data Display
 
 A tabular view showing the raw numerical data of the active pattern. Displays field component values for the selected frequency, theta, and phi angles.
 
-### Near Field
-
-Displays the results of a near-field calculation performed from the Analysis panel. Shows E-field and H-field component magnitudes on the specified evaluation surface (spherical or planar).
-
-This tab is populated only after clicking **Calculate Near Field** in the Analysis panel with valid SWE data.
 
 ---
 

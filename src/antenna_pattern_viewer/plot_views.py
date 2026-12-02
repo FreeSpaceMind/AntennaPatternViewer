@@ -30,9 +30,12 @@ from typing import Dict, List, Optional
 
 X_AXES: Dict[str, str] = {'theta': 'Theta', 'frequency': 'Frequency', 'gain': 'Gain level'}
 
-# Axis label and the unit the x values are drawn in
-X_AXIS_LABELS: Dict[str, str] = {'theta': 'Theta (degrees)', 'frequency': 'Frequency (MHz)',
-                                  'gain': 'Gain (dBi)'}
+def x_axis_label(x_axis: str) -> str:
+    """The axis label x values are drawn with (frequency follows units.py)."""
+    if x_axis == 'frequency':
+        from .units import freq_axis_label
+        return freq_axis_label()
+    return {'theta': 'Theta (degrees)', 'gain': 'Gain (dBi)'}.get(x_axis, x_axis)
 
 
 @dataclass(frozen=True)

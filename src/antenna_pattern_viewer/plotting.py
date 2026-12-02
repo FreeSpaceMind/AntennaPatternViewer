@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 from typing import Optional, Union, List, Tuple, Literal, Any, Dict
 
 from farfield_spherical import FarFieldSpherical, find_nearest
+from .units import freq_axis_label, freq_scale, freq_text
 import logging
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,15 @@ def _line_colors(colors, count):
 CROSS_COMPONENT = {'e_co': 'e_cx', 'e_cx': 'e_co', 'e_theta': 'e_phi', 'e_phi': 'e_theta'}
 
 VALUE_TYPES = ('gain', 'phase', 'axial_ratio', 'group_delay')
+
+# Line styles that tell apart the frequencies (or directions) of one pattern
+# in a comparison, where colour already means the pattern
+COMPARISON_STYLES = ['-', '--', '-.', ':', (0, (5, 1, 1, 1)), (0, (1, 1)),
+                     (0, (3, 1, 1, 1, 1, 1))]
+
+
+def comparison_style(index: int):
+    return COMPARISON_STYLES[index % len(COMPARISON_STYLES)]
 VALUE_LABELS = {'gain': 'Gain (dBi)', 'phase': 'Phase (degrees)', 'axial_ratio': 'Axial Ratio (dB)',
                 'group_delay': 'Group Delay (ns)'}
 VALUE_PREFIX = {'gain': 'Gain', 'phase': 'Phase', 'axial_ratio': 'AR', 'group_delay': 'Group Delay'}
@@ -323,7 +333,7 @@ def _plot_frequency_cut(pattern, theta, phi, show_cross_pol, value_type, unwrap_
         elif value_type == 'phase':
             offset = float(co[0][2][0])
 
-    x = freqs / 1e6
+    x = freqs / freq_scale()
     palette = _line_colors(colors, len(co))
     for k, (t, p, values) in enumerate(co):
         label = direction_label(t, p)
@@ -332,7 +342,7 @@ def _plot_frequency_cut(pattern, theta, phi, show_cross_pol, value_type, unwrap_
             ax.plot(x, cx[k][2] - offset, ':', color=palette[k], label=f"{label} (cross)",
                     gid=pattern_name)
 
-    ax.set_xlabel('Frequency (MHz)')
+    ax.set_xlabel(freq_axis_label())
     ax.set_ylabel(VALUE_LABELS.get(value_type, VALUE_LABELS['gain']))
     if title is None:
         where = direction_label(co[0][0], co[0][1]) if len(co) == 1 else "Multiple Directions"
@@ -368,7 +378,7 @@ def plot_pattern_cut(
     ``x_axis`` chooses the independent variable. ``'theta'`` (the default)
     draws one trace per selected frequency and phi cut against theta.
     ``'frequency'`` draws one trace per selected direction (every ``theta``
-    in every ``phi`` cut) against frequency in MHz, using every frequency in
+    in every ``phi`` cut) against frequency (in units.frequency_unit()), using every frequency in
     the pattern; ``frequency`` is then ignored and phase is unwrapped along
     frequency.
 
@@ -551,9 +561,9 @@ def plot_pattern_cut(
 
                 # Plot co-pol
                 if value_type == 'axial_ratio':
-                    label = f"{freq_value/1e6:.1f} MHz" if phi_idx == phi_indices[0] else None
+                    label = f"{freq_text(freq_value)}" if phi_idx == phi_indices[0] else None
                 else:
-                    label = f"{freq_value/1e6:.1f} MHz (co-pol)" if phi_idx == phi_indices[0] else None
+                    label = f"{freq_text(freq_value)} (co-pol)" if phi_idx == phi_indices[0] else None
 
                 ax.plot(
                     phi_theta,
@@ -572,7 +582,7 @@ def plot_pattern_cut(
                         cx_pol_style,
                         color=color,
                         alpha=0.8,
-                        label=f"{freq_value/1e6:.1f} MHz (cross-pol)" if phi_idx == phi_indices[0] else None
+                        label=f"{freq_text(freq_value)} (cross-pol)" if phi_idx == phi_indices[0] else None
                     )
     else:
         # Less than 8 lines, use a color per phi angle
@@ -594,7 +604,7 @@ def plot_pattern_cut(
 
                 # Create labels based on value type and frequencies
                 if len(frequency_indices) > 1:
-                    label = f"φ={phi_value:.1f}°, f={freq_value/1e6:.1f} MHz"
+                    label = f"φ={phi_value:.1f}°, f={freq_text(freq_value)}"
                 else:
                     label = f"φ={phi_value:.1f}°"
 
@@ -610,7 +620,7 @@ def plot_pattern_cut(
                 # Plot cross-pol if enabled and not axial ratio
                 if show_cross_pol and data_cx is not None:
                     if len(frequency_indices) > 1:
-                        cx_label = f"φ={phi_value:.1f}°, f={freq_value/1e6:.1f} MHz (cross)"
+                        cx_label = f"φ={phi_value:.1f}°, f={freq_text(freq_value)} (cross)"
                     else:
                         cx_label = f"φ={phi_value:.1f}° (cross)"
 
@@ -633,7 +643,7 @@ def plot_pattern_cut(
     # Create title if not provided
     if title is None:
         if len(frequency_indices) == 1:
-            freq_str = f"{selected_frequencies[0]/1e6:.1f} MHz"
+            freq_str = f"{freq_text(selected_frequencies[0])}"
         else:
             freq_str = "Multiple Frequencies"
         
@@ -754,21 +764,25 @@ def plot_multiple_patterns(
                                            unwrap_phase)
             cx = (frequency_response(pattern, theta_angles, phi, cross, value_type,
                                      unwrap_phase)[1] if with_cross else None)
-            x = freqs / 1e6
+            x = freqs / freq_scale()
+            several = len(co) > 1
             for k, (t, p, values) in enumerate(co):
-                name = f"{label}: {direction_label(t, p)}" if len(co) > 1 else label
-                line = ax.plot(x, values, '-', gid=label, color=color,
-                               label=label if k == 0 else "_nolegend_")[0]
+                # One colour per pattern, one line style per direction
+                name = f"{label}: {direction_label(t, p)}" if several else label
+                style = comparison_style(k) if several else '-'
+                line = ax.plot(x, values, linestyle=style, gid=label, color=color,
+                               label=(f"{label}, {direction_label(t, p)}" if several else label))[0]
                 set_trace_name(line, name)
-                if k == 0:
-                    legend_handles.append(line)
+                legend_handles.append(line)
                 if cx is not None:
-                    cx_line = ax.plot(x, cx[k][2], '--', gid=label, color=color,
+                    cx_line = ax.plot(x, cx[k][2], linestyle=style if several else '--', gid=label,
+                                      color=color, alpha=0.6 if several else 1.0,
+                                      linewidth=0.9 if several else None,
                                       label=f"{label} (cross-pol)" if k == 0 else "_nolegend_")[0]
                     set_trace_name(cx_line, f"{name} (cross-pol)")
                     if k == 0:
                         legend_handles.append(cx_line)
-        ax.set_xlabel('Frequency (MHz)')
+        ax.set_xlabel(freq_axis_label())
         ax.set_ylabel(VALUE_LABELS.get(value_type, VALUE_LABELS['gain']))
         if title:
             ax.set_title(title)
@@ -809,8 +823,13 @@ def plot_multiple_patterns(
             if idx not in phi_idx:
                 phi_idx.append(idx)
         many = len(freq_idx) * len(phi_idx) > 1
+        several_freqs = len(freq_idx) > 1
         first = True
-        for fi in freq_idx:
+        for k_f, fi in enumerate(freq_idx):
+            # One colour per pattern, one line style per frequency
+            style = comparison_style(k_f) if several_freqs else '-'
+            freq_label = freq_text(pattern.frequencies[fi])
+            first_of_freq = True
             co_data = co_all[fi]
             cx_data = cx_all[fi] if cx_all is not None else None
             if value_type == 'phase' and normalize_phase is not False:
@@ -822,21 +841,31 @@ def plot_multiple_patterns(
                     cx_data = cx_data - cx_data[ref, 0]
             for pj in phi_idx:
                 phi_theta = pattern.get_theta_for_phi(pj)
-                where = (f"f={pattern.frequencies[fi] / 1e6:.1f} MHz, "
+                where = (f"f={freq_text(pattern.frequencies[fi])}, "
                          f"φ={float(pattern.phi_angles[pj]):.1f}°")
                 name = f"{label}: {where}" if many else label
-                co_line = ax.plot(phi_theta, co_data[:, pj], '-', gid=label, color=color,
-                                  label=label if first else "_nolegend_")[0]
+                if several_freqs:
+                    shown = f"{label}, {freq_label}" if first_of_freq else "_nolegend_"
+                else:
+                    shown = label if first else "_nolegend_"
+                co_line = ax.plot(phi_theta, co_data[:, pj], linestyle=style, gid=label,
+                                  color=color, label=shown)[0]
                 set_trace_name(co_line, name)
-                if first:
+                if not shown.startswith('_'):
                     legend_handles.append(co_line)
                 if cx_data is not None:
-                    cx_line = ax.plot(phi_theta, cx_data[:, pj], '--', gid=label, color=color,
+                    # Cross-pol: dashed with one frequency; with several, the
+                    # frequency's style, fainter
+                    cx_line = ax.plot(phi_theta, cx_data[:, pj],
+                                      linestyle=style if several_freqs else '--', gid=label,
+                                      color=color, alpha=0.6 if several_freqs else 1.0,
+                                      linewidth=0.9 if several_freqs else None,
                                       label=f"{label} (cross-pol)" if first else "_nolegend_")[0]
                     set_trace_name(cx_line, f"{name} (cross-pol)")
                     if first:
                         legend_handles.append(cx_line)
                 first = False
+                first_of_freq = False
 
     # Set plot labels and grid
     ax.set_xlabel('Theta (degrees)')
@@ -1018,7 +1047,7 @@ def plot_pattern_difference(
     
     # Create title if not provided
     if title is None:
-        freq_str = f"{selected_freq1/1e6:.1f} MHz"
+        freq_str = f"{freq_text(selected_freq1)}"
         
         if len(selected_phi) == 1:
             phi_str = f"φ={selected_phi[0]:.1f}°"
@@ -1067,7 +1096,8 @@ def plot_pattern_statistics(
         statistic_over: Dimension to compute statistics over ('phi' or 'frequency')
         frequency: Specific frequency or list of frequencies to use (in Hz).
                    If None and statistic_over='phi', the first frequency is used.
-                   If statistic_over='frequency', this parameter is ignored.
+                   With statistic_over='frequency' these are the frequencies the
+                   statistic is taken across (all of them when None).
         phi: Specific phi angle or list of phi angles to use (in degrees).
              If None and statistic_over='frequency', the first phi is used.
              If statistic_over='phi', this parameter is ignored.
@@ -1122,8 +1152,8 @@ def plot_pattern_statistics(
         if not series:
             raise ValueError("No directions selected for the statistics")
         data = np.vstack([values for _t, _p, values in series])     # [direction, frequency]
-        x_values = freqs / 1e6
-        x_label = 'Frequency (MHz)'
+        x_values = freqs / freq_scale()
+        x_label = freq_axis_label()
         dimension_label = f"directions ({len(series)})"
         dimension_values = [direction_label(t, p) for t, p, _v in series]
     elif x_axis != 'theta':
@@ -1195,7 +1225,15 @@ def plot_pattern_statistics(
             data = _component_values(pattern, component, 'group_delay', all_idx)[:, :, phi_idx]
         else:
             raise ValueError(f"Invalid value_type: {value_type}")
-            
+
+        # The selected frequencies (all when none are given)
+        if frequency is not None:
+            wanted = np.atleast_1d(np.asarray(frequency, dtype=float))
+            keep = np.unique([int(np.argmin(np.abs(frequencies - f))) for f in wanted])
+            if keep.size >= 1:
+                data = np.asarray(data)[keep]
+                frequencies = frequencies[keep]
+
         dimension_label = f"Frequencies ({len(frequencies)})"
         dimension_values = frequencies / 1e9  # Convert to GHz for display
         
@@ -1315,7 +1353,7 @@ def plot_pattern_statistics(
             value_str = ""
             over_str = f"{len(dimension_values)} directions"
         elif statistic_over == 'phi':
-            value_str = f"{selected_frequency/1e6:.1f} MHz"
+            value_str = f"{freq_text(selected_frequency)}"
             over_str = "φ angles"
         else:
             value_str = f"φ={selected_phi:.1f}°"
@@ -1608,9 +1646,9 @@ def plot_phase_slope_vs_frequency(pattern, theta: float = 0.0, phi: float = 0.0,
             valid_frequencies.append(frequencies[i])
     
     # Create primary plot for phase
-    line1 = ax.plot(frequencies / 1e6, phase_data_deg, 'b-o', markersize=4, 
+    line1 = ax.plot(frequencies / freq_scale(), phase_data_deg, 'b-o', markersize=4, 
                     label='Phase')
-    ax.set_xlabel('Frequency (MHz)')
+    ax.set_xlabel(freq_axis_label())
     ax.set_ylabel('Phase (degrees)', color='b')
     ax.tick_params(axis='y', labelcolor='b')
     ax.grid(True, alpha=0.3)
@@ -1618,7 +1656,7 @@ def plot_phase_slope_vs_frequency(pattern, theta: float = 0.0, phi: float = 0.0,
     # Create secondary y-axis for electrical length (degrees)
     if electrical_lengths:
         ax2 = ax.twinx()
-        line2 = ax2.plot(np.array(valid_frequencies) / 1e6, electrical_lengths, 'r-s', markersize=4,
+        line2 = ax2.plot(np.array(valid_frequencies) / freq_scale(), electrical_lengths, 'r-s', markersize=4,
                          label='Electrical Length')
         ax2.set_ylabel('Electrical Length (degrees)', color='r')
         ax2.tick_params(axis='y', labelcolor='r')
@@ -1627,7 +1665,7 @@ def plot_phase_slope_vs_frequency(pattern, theta: float = 0.0, phi: float = 0.0,
     if group_delays:
         ax3 = ax.twinx()
         ax3.spines['right'].set_position(('outward', 60))
-        line3 = ax3.plot(np.array(valid_frequencies) / 1e6, group_delays, 'g-^', markersize=4,
+        line3 = ax3.plot(np.array(valid_frequencies) / freq_scale(), group_delays, 'g-^', markersize=4,
                          label='Group Delay')
         ax3.set_ylabel('Group Delay (ns)', color='g')
         ax3.tick_params(axis='y', labelcolor='g')

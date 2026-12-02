@@ -58,14 +58,17 @@ class AntennaPatternWidget(QMainWindow):
         self.setup_status_bar()
         self.connect_signals()
         self.set_active_view(self.plot_2d)
+        # Plots use the frequency unit the frequency selector shows (remembered)
+        from antenna_pattern_viewer.units import set_frequency_unit
+        set_frequency_unit(self.left_panel.view_panel.freq_group.unit())
 
         # Restore the window geometry and dock arrangement saved on last exit
         self.load_settings()
 
-        # After the restore, because restoreState() brings back whatever was
-        # visible last time. The 3D view is still a "Coming Soon" placeholder,
-        # so it is not offered as a tab.
-        self.plot_3d_dock.setVisible(False)
+        # Earlier versions hid the 3D view and saved it hidden; it is a
+        # working view now, so it is always offered as a tab.
+        self.plot_3d_dock.setVisible(True)
+        self.plot_2d_dock.raise_()
 
     def setup_docks(self):
         """Create and arrange dock widgets with icon sidebar navigation."""
@@ -111,9 +114,6 @@ class AntennaPatternWidget(QMainWindow):
 
         # Tabify the others on top of it
         self.tabifyDockWidget(self.plot_2d_dock, self.plot_3d_dock)
-        # The 3D view is a placeholder ("Coming Soon"), so it is not offered as
-        # a tab until it is implemented.
-        self.plot_3d_dock.setVisible(False)
         self.tabifyDockWidget(self.plot_2d_dock, self.data_dock)
         self.tabifyDockWidget(self.plot_2d_dock, self.plot_nearfield_dock)
 
@@ -281,6 +281,15 @@ class AntennaPatternWidget(QMainWindow):
         for view in self.all_2d_views():
             view.set_active_indicator(view is self.active_view, several)
 
+    def on_frequency_unit_changed(self, unit):
+        """Draw every plot in the frequency unit the selector now shows."""
+        from antenna_pattern_viewer.units import set_frequency_unit
+        set_frequency_unit(unit)
+        for view in self.all_2d_views():
+            view.plot_widget.frequency_unit_changed()
+        self.plot_3d._redraw_if_visible()       # its title names the frequency
+        self.status_message.emit(f"Frequencies are shown in {unit}")
+
     def show_plot_error(self, text):
         self.status_bar.showMessage(text, 10000)
 
@@ -300,6 +309,7 @@ class AntennaPatternWidget(QMainWindow):
         self.status_message.connect(self.status_bar.showMessage)
         self.plot_2d.plot_widget.error_occurred.connect(self.show_plot_error)
         self.plot_2d.activated.connect(self.set_active_view)
+        self.left_panel.view_panel.freq_group.unit_changed.connect(self.on_frequency_unit_changed)
 
         # Connect near field calculation signal to plot widget
         self.left_panel.nearfield_calculated.connect(self.on_nearfield_calculated)
@@ -338,8 +348,7 @@ class AntennaPatternWidget(QMainWindow):
         # Show/hide docks
         self.left_panel_dock.setVisible(True)
         self.plot_2d_dock.setVisible(True)
-        # The 3D view is not implemented yet, so it is not offered as a tab.
-        self.plot_3d_dock.setVisible(False)
+        self.plot_3d_dock.setVisible(True)
         self.data_dock.setVisible(True)
         self.plot_nearfield_dock.setVisible(True)
 

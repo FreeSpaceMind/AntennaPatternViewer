@@ -16,7 +16,8 @@ from antenna_pattern_viewer.plot_views import get_view
 
 # View parameters handed to the plot as analysis and map options
 OPTION_KEYS = ('reflector_half_angle', 'coverage_region', 'coverage_threshold',
-               'map_projection', 'contours', 'contour_levels', 'show_region')
+               'map_projection', 'contours', 'contour_levels', 'show_region',
+               'statistic_over')
 
 import logging
 

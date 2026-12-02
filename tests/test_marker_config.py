@@ -201,7 +201,7 @@ class TestInWidget:
         widget.update_plot(pattern=make_pattern(freqs=FREQS), frequencies=[8e9], phi_angles=[0.0],
                            theta_angles=[0.0, 10.0], value_type='gain', show_cross_pol=False,
                            unwrap_phase=True, plot_format='freq_cut', component='e_co')
-        widget.set_marker_config(_config(Marker(name='F', kind='point', axis='frequency', x=10000.0),
+        widget.set_marker_config(_config(Marker(name='F', kind='point', axis='frequency', x=10e9),
                                          Marker(name='T', kind='point', axis='theta', x=10.0)))
         widget.markers_check.setChecked(True)
         qapp.processEvents()

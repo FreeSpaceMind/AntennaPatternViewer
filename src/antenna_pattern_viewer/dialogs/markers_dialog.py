@@ -36,6 +36,13 @@ POSITION_HINTS = {
 AXIS_UNITS = {'theta': 'degrees', 'frequency': 'MHz', 'gain': 'dBi', 'any': 'the plot’s x units'}
 
 
+def _axis_units(axis: str) -> str:
+    if axis == 'frequency':
+        from ..units import frequency_unit
+        return frequency_unit()
+    return AXIS_UNITS[axis]
+
+
 def _centered(widget: QWidget) -> QWidget:
     holder = QWidget()
     layout = QHBoxLayout(holder)
@@ -182,11 +189,19 @@ class MarkersDialog(QDialog):
         axis = 'theta' if kind == 'analysis' else self._x_axis
         values = {}
         if kind == 'point':
-            values['x'] = self._default_x if self._default_x is not None else 0.0
+            values['x'] = self._default_x_stored(axis)
         marker = self._config.add(kind, axis=axis, **values)
         self._rebuild(select=len(self._config.markers) - 1)
         self._emit()
         return marker
+
+    def _default_x_stored(self, axis: str) -> float:
+        """The plot's suggested x (displayed units) as a stored position."""
+        x = self._default_x if self._default_x is not None else 0.0
+        if axis == 'frequency':
+            from ..units import freq_scale
+            x *= freq_scale()
+        return x
 
     def duplicate_selected(self):
         marker = self.selected_marker()
@@ -375,7 +390,7 @@ class MarkersDialog(QDialog):
         if marker.kind == 'analysis':
             marker.axis = 'theta'
         if marker.kind == 'point' and marker.x is None:
-            marker.x = self._default_x if self._default_x is not None else 0.0
+            marker.x = self._default_x_stored(marker.axis)
         self._rebuild(select=self._config.markers.index(marker))
         self._emit()
 
@@ -411,7 +426,7 @@ class MarkersDialog(QDialog):
                 self._updating = False
         if has:
             axis = 'theta' if marker.kind == 'analysis' else marker.axis
-            self.hint_label.setText(POSITION_HINTS[marker.kind].format(unit=AXIS_UNITS[axis]))
+            self.hint_label.setText(POSITION_HINTS[marker.kind].format(unit=_axis_units(axis)))
         else:
             self.hint_label.setText("Add a marker, or select one to see what its Position means. "
                                     f"The plot on screen is against {self._x_axis}.")

@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QVB
                              QWidget)
 
 from ..plotting import _component_values
+from ..units import freq_text
 from .figure_tools import FigureTools
 
 logger = logging.getLogger(__name__)
@@ -154,9 +155,14 @@ class Plot3DWidget(QWidget):
     def connect_signals(self):
         self.data_model.pattern_loaded.connect(self.on_pattern_changed)
         self.data_model.pattern_modified.connect(self.on_pattern_changed)
-        self.data_model.view_parameters_changed.connect(lambda _p: self.request_update())
+        # Bound methods, not lambdas: Qt drops a bound slot when this widget
+        # is destroyed, but would keep calling a lambda into a deleted widget
+        self.data_model.view_parameters_changed.connect(self.on_view_params_changed)
 
     def on_pattern_changed(self, _pattern):
+        self.request_update()
+
+    def on_view_params_changed(self, _params):
         self.request_update()
 
     def request_update(self):
@@ -203,10 +209,11 @@ class Plot3DWidget(QWidget):
                 ax, pattern, frequency=frequency, component=component, value_type=value_type,
                 dynamic_range=float(self.range_spin.value()), cmap=self.cmap_combo.currentText(),
                 unwrap_phase=unwrap)
-            units = {'gain': 'dBi', 'phase': 'deg', 'axial_ratio': 'dB'}.get(value_type, '')
+            units = {'gain': 'dBi', 'phase': 'deg', 'axial_ratio': 'dB',
+                     'group_delay': 'ns'}.get(value_type, '')
             self.current_colorbar = self.figure.colorbar(mappable, ax=ax, shrink=0.7, pad=0.08)
             self.current_colorbar.set_label(f"{value_type.replace('_', ' ').title()} ({units})")
-            shown = f"{frequency / 1e6:.1f} MHz" if frequency is not None else "first frequency"
+            shown = f"{freq_text(frequency)}" if frequency is not None else "first frequency"
             ax.set_title(f"{component} {value_type.replace('_', ' ')}, {shown}")
             self.status.setText(f"{shown}, {component}, radius = {value_type.replace('_', ' ')} "
                                 f"over {self.range_spin.value():g} dB")

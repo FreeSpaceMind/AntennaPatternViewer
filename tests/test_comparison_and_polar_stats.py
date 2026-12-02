@@ -30,8 +30,22 @@ class TestThetaComparison:
                                frequencies=[[8e9, 12e9]], phi_angles=[[0.0]], ax=ax)
         lines = ax.get_lines()
         assert len(lines) == 4
-        assert [l.get_label() for l in lines] == ['A', '_nolegend_', 'B', '_nolegend_']
+        # Colour per pattern, line style per frequency, one legend entry each
+        assert [l.get_label() for l in lines] == ['A, 8000.0 MHz', 'A, 12000.0 MHz',
+                                                 'B, 8000.0 MHz', 'B, 12000.0 MHz']
+        assert lines[0].get_linestyle() == '-' and lines[1].get_linestyle() == '--'
+        assert lines[0].get_color() == lines[1].get_color() != lines[2].get_color()
         assert trace_name(lines[1]) == 'A: f=12000.0 MHz, φ=0.0°'
+
+    def test_one_frequency_keeps_one_entry_per_pattern(self):
+        from antenna_pattern_viewer.plotting import plot_multiple_patterns
+
+        ax = Figure().add_subplot(111)
+        plot_multiple_patterns([make_pattern(freqs=FREQS)], ['A'], frequencies=[[8e9]],
+                               phi_angles=[[0.0, 90.0]], show_cross_pol=True, ax=ax)
+        assert [l.get_label() for l in ax.get_lines()] == ['A', 'A (cross-pol)', '_nolegend_',
+                                                          '_nolegend_']
+        assert ax.get_lines()[1].get_linestyle() == '--'
 
     def test_widget_passes_all_frequencies_and_component(self, qapp):
         from antenna_pattern_viewer.widgets.plot_widget import PlotWidget

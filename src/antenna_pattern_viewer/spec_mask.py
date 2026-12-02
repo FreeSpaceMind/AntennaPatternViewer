@@ -5,8 +5,9 @@ A mask is a piecewise-linear limit in (x, value): an *upper* mask the trace
 must stay below (a sidelobe envelope), or a *lower* mask it must stay above
 (a minimum gain over the coverage, or over the band). ``axis`` says what x
 is: theta in degrees (the default, and every mask saved before masks had
-an axis) or frequency in MHz. A mask is drawn only on plots against its
-axis. Masks come from a CSV file with two columns, x and value, or from
+an axis) or frequency, stored in Hz and drawn and typed in the plot's
+frequency unit (units.py). A mask is drawn only on plots against its axis.
+Mask sets saved when frequency points were MHz load converted. Masks come from a CSV file with two columns, x and value, or from
 points typed into the mask dialog. A theta mask can be mirrored about
 theta = 0 so only one side needs defining.
 
@@ -26,8 +27,25 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 MASK_KINDS = ('upper', 'lower')
-MASK_AXES = {'theta': 'Theta (deg)', 'frequency': 'Frequency (MHz)'}
+MASK_AXES = {'theta': 'Theta (deg)', 'frequency': 'Frequency'}
 X_TEXT = {'theta': ('θ', '°'), 'frequency': ('f', ' MHz')}
+CSV_UNITS = {'hz': 1.0, 'khz': 1e3, 'mhz': 1e6, 'ghz': 1e9}
+
+
+def axis_title(axis: str) -> str:
+    """'Theta (deg)' or 'Frequency (GHz)' in the current unit."""
+    if axis == 'frequency':
+        from .units import freq_axis_label
+        return freq_axis_label()
+    return MASK_AXES.get(axis, axis)
+
+
+def display_scale(axis: str) -> float:
+    """Stored x per displayed x: Hz per frequency unit, or 1 for theta."""
+    if axis == 'frequency':
+        from .units import freq_scale
+        return freq_scale()
+    return 1.0
 DEFAULT_COLORS = ['#d62728', '#ff7f0e', '#9467bd', '#8c564b']
 
 
@@ -42,23 +60,26 @@ class SpecMask:
     axis: str = 'theta'                    # a MASK_AXES key: what the x of the points is
 
     # ---- geometry ------------------------------------------------------
-    def curve(self) -> Tuple[np.ndarray, np.ndarray]:
-        """The mask as sorted theta and value arrays, mirrored if asked."""
+    def curve(self, scale: float = 1.0) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        The mask as sorted x and value arrays, mirrored if asked; x is
+        divided by ``scale`` (Hz per displayed unit for a frequency mask).
+        """
         pts = [(float(t), float(v)) for t, v in self.points]
         if self.mirror and self.axis == 'theta':
             pts += [(-t, v) for t, v in pts if t != 0.0]
         if not pts:
             return np.array([]), np.array([])
         pts.sort()
-        theta = np.array([p[0] for p in pts])
+        theta = np.array([p[0] for p in pts]) / float(scale)
         value = np.array([p[1] for p in pts])
         # Duplicate theta (a vertical step) is kept as-is; interpolation
         # below handles it by taking the later value.
         return theta, value
 
-    def evaluate(self, theta) -> np.ndarray:
-        """The mask value at ``theta``; NaN outside the mask's theta span."""
-        mask_theta, mask_value = self.curve()
+    def evaluate(self, theta, scale: float = 1.0) -> np.ndarray:
+        """The mask value at x ``theta`` (displayed units); NaN outside the mask's span."""
+        mask_theta, mask_value = self.curve(scale)
         theta = np.asarray(theta, dtype=float)
         if mask_theta.size == 0:
             return np.full(theta.shape, np.nan)
@@ -66,13 +87,13 @@ class SpecMask:
         out[(theta < mask_theta[0]) | (theta > mask_theta[-1])] = np.nan
         return out
 
-    def violation(self, theta, values) -> Optional[Tuple[float, float]]:
+    def violation(self, theta, values, scale: float = 1.0) -> Optional[Tuple[float, float]]:
         """
         Worst violation of the mask by a trace: (margin_db, theta) where
         margin is how far the trace crosses the limit (positive = violated).
         None when the trace never crosses inside the mask span.
         """
-        limit = self.evaluate(theta)
+        limit = self.evaluate(theta, scale)
         values = np.asarray(values, dtype=float)
         with np.errstate(invalid='ignore'):
             excess = (values - limit) if self.kind == 'upper' else (limit - values)
@@ -84,9 +105,9 @@ class SpecMask:
             return None
         return float(excess[i]), float(np.asarray(theta, dtype=float)[i])
 
-    def margin(self, theta, values) -> Optional[float]:
+    def margin(self, theta, values, scale: float = 1.0) -> Optional[float]:
         """Smallest clearance to the mask (negative when violated), or None."""
-        limit = self.evaluate(theta)
+        limit = self.evaluate(theta, scale)
         values = np.asarray(values, dtype=float)
         with np.errstate(invalid='ignore'):
             clearance = (limit - values) if self.kind == 'upper' else (values - limit)
@@ -97,6 +118,8 @@ class SpecMask:
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         data['points'] = [[float(t), float(v)] for t, v in self.points]
+        if self.axis == 'frequency':
+            data['x_unit'] = 'Hz'
         return data
 
     @classmethod
@@ -108,16 +131,20 @@ class SpecMask:
             clean['kind'] = 'upper'
         if clean.get('axis') not in MASK_AXES:
             clean['axis'] = 'theta'
+        if clean['axis'] == 'frequency' and (data or {}).get('x_unit') != 'Hz':
+            # Saved when frequency masks were in MHz
+            clean['points'] = [(t * 1e6, v) for t, v in clean['points']]
         return cls(**clean)
 
 
 # ---------------------------------------------------------------- CSV I/O
 
 def read_mask_csv(path, name: Optional[str] = None, kind: str = 'upper',
-                  mirror: bool = False, axis: str = 'theta') -> SpecMask:
+                  mirror: bool = False, axis: str = 'theta', unit: str = 'MHz') -> SpecMask:
     """
     Read a mask from a CSV/whitespace file with columns x, value: theta in
-    degrees, or frequency in MHz for ``axis='frequency'``.
+    degrees, or a frequency for ``axis='frequency'``, in ``unit`` (Hz, kHz,
+    MHz or GHz) unless the header names one (e.g. ``frequency_ghz``).
 
     A header line is skipped if its first field is not numeric. Comment
     lines starting with '#' are ignored. Commas, semicolons, tabs and
@@ -125,6 +152,7 @@ def read_mask_csv(path, name: Optional[str] = None, kind: str = 'upper',
     """
     path = Path(path)
     points: List[Tuple[float, float]] = []
+    factor = CSV_UNITS.get(str(unit).lower(), 1e6)
     with open(path, 'r', encoding='utf-8-sig', newline='') as handle:
         for raw in handle:
             line = raw.strip()
@@ -140,18 +168,28 @@ def read_mask_csv(path, name: Optional[str] = None, kind: str = 'upper',
             except ValueError:
                 if points:
                     raise ValueError(f"{path.name}: non-numeric row {raw.strip()!r}")
+                head = parts[0].lower()
+                for name_, f in sorted(CSV_UNITS.items(), key=lambda kv: -len(kv[0])):
+                    if head.endswith(name_) or f"({name_})" in head or f"[{name_}]" in head:
+                        factor = f
+                        break
                 continue            # header
     if len(points) < 2:
         raise ValueError(f"{path.name}: a mask needs at least two x, value rows")
+    if axis == 'frequency':
+        points = [(t * factor, v) for t, v in points]
     return SpecMask(name=name or path.stem, kind=kind, points=points, mirror=mirror, axis=axis)
 
 
-def write_mask_csv(mask: SpecMask, path) -> None:
+def write_mask_csv(mask: SpecMask, path, unit: str = 'MHz') -> None:
+    """Write x, value; a frequency mask's x in ``unit``, named in the header."""
+    factor = CSV_UNITS.get(str(unit).lower(), 1e6) if mask.axis == 'frequency' else 1.0
     with open(path, 'w', encoding='utf-8', newline='') as handle:
         writer = csv.writer(handle)
-        writer.writerow(['frequency_mhz' if mask.axis == 'frequency' else 'theta_deg', 'value'])
+        writer.writerow([f"frequency_{unit.lower()}" if mask.axis == 'frequency' else 'theta_deg',
+                         'value'])
         for theta, value in mask.points:
-            writer.writerow([theta, value])
+            writer.writerow([theta / factor, value])
 
 
 def masks_to_json(masks: Sequence[SpecMask]) -> str:
@@ -164,7 +202,7 @@ def masks_from_json(text: str) -> List[SpecMask]:
 
 # ---------------------------------------------------------------- drawing
 
-def draw_masks(ax, masks: Sequence[SpecMask], alpha=0.15) -> List:
+def draw_masks(ax, masks: Sequence[SpecMask], alpha=0.15, scale: float = 1.0) -> List:
     """
     Draw every visible mask on ``ax`` and return the artists.
 
@@ -181,7 +219,7 @@ def draw_masks(ax, masks: Sequence[SpecMask], alpha=0.15) -> List:
     for mask in masks:
         if not mask.visible:
             continue
-        theta, value = mask.curve()
+        theta, value = mask.curve(scale)
         if theta.size < 2:
             continue
         fill_to = ymax if mask.kind == 'upper' else ymin
@@ -203,7 +241,8 @@ def masks_for_axis(masks: Sequence[SpecMask], x_axis: str) -> List[SpecMask]:
     return [m for m in masks if m.axis == x_axis]
 
 
-def mask_report(masks: Sequence[SpecMask], traces, x_axis: str = 'theta') -> List[str]:
+def mask_report(masks: Sequence[SpecMask], traces, x_axis: str = 'theta',
+                scale: float = 1.0) -> List[str]:
     """
     One line per (mask, trace) pair that violates, plus a pass line per
     mask that nothing violates. ``traces`` is a sequence of
@@ -215,14 +254,17 @@ def mask_report(masks: Sequence[SpecMask], traces, x_axis: str = 'theta') -> Lis
             continue
         hits = []
         for label, theta, values in traces:
-            worst = mask.violation(theta, values)
+            worst = mask.violation(theta, values, scale)
             if worst is not None:
                 symbol, unit = X_TEXT.get(x_axis, X_TEXT['theta'])
+                if x_axis == 'frequency':
+                    from .units import frequency_unit
+                    unit = f" {frequency_unit()}"
                 hits.append(f"{label} by {worst[0]:.2f} dB at {symbol}={worst[1]:.1f}{unit}")
         if hits:
             lines.append(f"Mask '{mask.name}' violated: " + "; ".join(hits))
         else:
-            margins = [m for m in (mask.margin(t, v) for _l, t, v in traces) if m is not None]
+            margins = [m for m in (mask.margin(t, v, scale) for _l, t, v in traces) if m is not None]
             if margins:
                 lines.append(f"Mask '{mask.name}' passed, margin {min(margins):.2f} dB")
     return lines

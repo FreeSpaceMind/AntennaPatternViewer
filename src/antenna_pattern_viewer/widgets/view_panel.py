@@ -30,8 +30,8 @@ from .value_selector import ValueSelector
 
 STATISTICS_HINTS = {
     'gain': "The coverage distribution is itself a statistic over the region.",
-    'theta': "Across the selected φ cuts at the first selected frequency "
-             "(across frequencies when a single cut is selected).",
+    'theta': "Across the selected φ cuts, at the first selected frequency.",
+    'theta_frequency': "Across the selected frequencies, in the first selected φ cut.",
     '2d_polar': "Across the selected frequencies, at every θ, φ. Percentile and std "
                 "show the spread.",
     'frequency': "Across the selected θ × φ directions, at each frequency.",
@@ -150,6 +150,21 @@ class ViewPanel(QWidget):
         stat_row.addWidget(self.show_range)
         stat_row.addStretch()
         box.addLayout(stat_row)
+        # Against theta the statistic can be taken across cuts or frequencies
+        self.statistic_over_row = QWidget()
+        over_row = QHBoxLayout(self.statistic_over_row)
+        over_row.setContentsMargins(0, 0, 0, 0)
+        over_row.addWidget(QLabel("Across:"))
+        self.statistic_over_combo = QComboBox()
+        self.statistic_over_combo.addItem("φ cuts", 'phi')
+        self.statistic_over_combo.addItem("Frequencies", 'frequency')
+        self.statistic_over_combo.setToolTip(
+            "φ cuts: across the selected cuts, at the first selected frequency.\n"
+            "Frequencies: across the selected frequencies, in the first selected cut.")
+        self.statistic_over_combo.currentIndexChanged.connect(self.on_statistic_over_changed)
+        over_row.addWidget(self.statistic_over_combo)
+        over_row.addStretch()
+        box.addWidget(self.statistic_over_row)
         self.percentile_widget = QWidget()
         percentile_layout = QHBoxLayout(self.percentile_widget)
         percentile_layout.setContentsMargins(0, 0, 0, 0)
@@ -326,9 +341,21 @@ class ViewPanel(QWidget):
         self.stats_group.setVisible(view.statistics)
         self.stats_group.setEnabled(view.statistics)
         self.statistic_box.setVisible(self.enable_statistics.isChecked())
-        self.statistics_hint.setText(STATISTICS_HINTS.get(view.layout,
-                                                          STATISTICS_HINTS[view.x_axis]))
+        across_choice = view.x_axis == 'theta' and view.layout == 'cut'
+        self.statistic_over_row.setVisible(across_choice)
+        hint_key = view.layout if view.layout in STATISTICS_HINTS else view.x_axis
+        if across_choice and self.get_statistic_over() == 'frequency':
+            hint_key = 'theta_frequency'
+        self.statistics_hint.setText(STATISTICS_HINTS[hint_key])
         self._render_comparison_status()
+
+    def get_statistic_over(self) -> str:
+        """What a statistic against theta is taken across: 'phi' or 'frequency'."""
+        return self.statistic_over_combo.currentData() or 'phi'
+
+    def on_statistic_over_changed(self):
+        self._update_visibility()
+        self.parameters_changed.emit()
 
     @staticmethod
     def _cut_metrics():
@@ -435,6 +462,7 @@ class ViewPanel(QWidget):
             'statistics_enabled': self.get_statistics_enabled(),
             'show_range': self.get_show_range(),
             'statistic_type': self.get_statistic_type(),
+            'statistic_over': self.get_statistic_over(),
             'percentile_range': self.get_percentile_range(),
             'enable_comparison': self.enable_comparison.isChecked(),
             'sweep_metric': self.get_sweep_metric(),
@@ -658,7 +686,8 @@ class ViewPanel(QWidget):
         widgets = [self, self.plot_format_combo, self.x_axis_combo, self.value_type_combo,
                    self.component_combo, self.show_cross_pol, self.unwrap_phase,
                    self.enable_statistics, self.traces_radio, self.show_range,
-                   self.statistic_combo, self.enable_comparison, self.sweep_metric_combo,
+                   self.statistic_combo, self.statistic_over_combo, self.enable_comparison,
+                   self.sweep_metric_combo,
                    self.freq_group, self.phi_group, self.theta_group, self.projection_combo,
                    self.contours_check, self.contour_levels_edit, self.show_region_check]
         for w in widgets:
@@ -686,6 +715,14 @@ class ViewPanel(QWidget):
                 self.show_range.setChecked(bool(params['show_range']))
             if 'statistic_type' in params:
                 self.statistic_combo.setCurrentText(str(params['statistic_type']))
+            over = params.get('statistic_over')
+            if over not in ('phi', 'frequency') and 'selected_frequencies' in params:
+                # A session from before the choice existed: the rule it was drawn with
+                many_freq = len(params.get('selected_frequencies') or []) > 1
+                many_phi = len(params.get('selected_phi') or []) > 1
+                over = 'frequency' if (many_freq and not many_phi) else 'phi'
+            if over in ('phi', 'frequency'):
+                self.statistic_over_combo.setCurrentIndex(self.statistic_over_combo.findData(over))
             if 'enable_comparison' in params:
                 self.enable_comparison.setChecked(bool(params['enable_comparison']))
             if 'sweep_metric' in params:

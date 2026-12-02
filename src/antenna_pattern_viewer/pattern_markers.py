@@ -3,8 +3,9 @@ Plot markers: a list of markers, each placed on the traces it targets.
 
 A ``Marker`` is one row of the marker table:
 
-- ``point``: the trace value at a chosen x (theta in degrees, or frequency
-  in MHz), interpolated between samples.
+- ``point``: the trace value at a chosen x (theta in degrees, or a
+  frequency, stored in Hz and shown in the plot's frequency unit),
+  interpolated between samples.
 - ``max`` / ``min``: the highest or lowest sample of the trace, over the
   whole trace or within an x range, so it follows the data rather than a
   fixed angle (peak gain within +/-30 degrees, minimum gain over a band).
@@ -13,8 +14,10 @@ A ``Marker`` is one row of the marker table:
   from the library's metrics module, so a marker, a sweep and a script agree.
 
 Every marker says which x axis it belongs to (``theta``, ``frequency`` or
-``any``), so a point at 10 means 10 degrees on a cut and is not drawn at
-10 MHz on a frequency response. It targets all traces, the traces of one
+``any``), so a point at 10 means 10 degrees on a cut and is not drawn on a
+frequency response. Positions of frequency markers are kept in Hz and
+shown and typed in the current frequency unit (units.py); an ``any``
+marker's position is in whatever units the plot is drawn in. It targets all traces, the traces of one
 pattern, or one named trace, and may be read relative to another marker
 (``reference``): its readout then also gives the difference in x and in
 value from that marker. Colour, drawing on the plot, the text label and
@@ -45,6 +48,22 @@ MARKER_KINDS: Dict[str, str] = {
 MARKER_AXES: Dict[str, str] = {'theta': 'Theta', 'frequency': 'Frequency', 'gain': 'Gain level',
                                'any': 'Any'}
 X_UNITS: Dict[str, str] = {'theta': '°', 'frequency': ' MHz', 'gain': ' dBi'}
+
+
+def x_unit_text(x_axis: str) -> str:
+    """The unit suffix for x values on ``x_axis`` (frequency follows units.py)."""
+    if x_axis == 'frequency':
+        from .units import frequency_unit
+        return f" {frequency_unit()}"
+    return X_UNITS.get(x_axis, '')
+
+
+def _scale(marker) -> float:
+    """Stored units per displayed unit for a marker's positions."""
+    if marker.axis == 'frequency':
+        from .units import freq_scale
+        return freq_scale()
+    return 1.0
 ALL_TRACES = '*'
 DEFAULT_TRACE_LIMIT = 8
 
@@ -89,22 +108,24 @@ class Marker:
         return self.axis in ('any', x_axis)
 
     def position_text(self) -> str:
-        """The Position column of the marker table."""
+        """The Position column of the marker table, in displayed units."""
+        k = _scale(self)
         if self.kind == 'point':
-            return '' if self.x is None else f"{self.x:g}"
+            return '' if self.x is None else f"{self.x / k:.10g}"
         if self.kind in ('max', 'min'):
             if self.x_min is None and self.x_max is None:
                 return ''
-            lo = '' if self.x_min is None else f"{self.x_min:g}"
-            hi = '' if self.x_max is None else f"{self.x_max:g}"
+            lo = '' if self.x_min is None else f"{self.x_min / k:.10g}"
+            hi = '' if self.x_max is None else f"{self.x_max / k:.10g}"
             return f"{lo} : {hi}"
         return ", ".join(f"{v:g}" for v in self.levels_db)
 
     def set_position_text(self, text: str) -> None:
-        """Parse the Position column; raises ValueError on bad input."""
+        """Parse the Position column (displayed units); raises ValueError on bad input."""
         text = (text or '').strip()
+        k = _scale(self)
         if self.kind == 'point':
-            self.x = float(text) if text else None
+            self.x = float(text) * k if text else None
         elif self.kind in ('max', 'min'):
             if not text:
                 self.x_min = self.x_max = None
@@ -115,8 +136,8 @@ class Marker:
                     break
             else:
                 raise ValueError("A range is 'low : high' (either end may be blank)")
-            self.x_min = float(lo) if lo.strip() else None
-            self.x_max = float(hi) if hi.strip() else None
+            self.x_min = float(lo) * k if lo.strip() else None
+            self.x_max = float(hi) * k if hi.strip() else None
             if self.x_min is not None and self.x_max is not None and self.x_min > self.x_max:
                 self.x_min, self.x_max = self.x_max, self.x_min
         else:
@@ -181,7 +202,8 @@ class MarkerConfig:
                 marker.reference = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return {'version': 2, 'markers': [m.to_dict() for m in self.markers],
+        # Version 3: frequency marker positions in Hz (version 2 had MHz)
+        return {'version': 3, 'markers': [m.to_dict() for m in self.markers],
                 'trace_limit': int(self.trace_limit)}
 
     @classmethod
@@ -191,7 +213,13 @@ class MarkerConfig:
             return _migrate_v1(data)
         if 'markers' not in data:
             return cls()
-        return cls(markers=[Marker.from_dict(m) for m in data.get('markers') or []],
+        markers = [Marker.from_dict(m) for m in data.get('markers') or []]
+        if int(data.get('version', 2)) < 3:
+            for m in markers:                       # MHz, as version 2 stored them
+                if m.axis == 'frequency':
+                    m.x, m.x_min, m.x_max = (None if v is None else v * 1e6
+                                             for v in (m.x, m.x_min, m.x_max))
+        return cls(markers=markers,
                    trace_limit=int(data.get('trace_limit', DEFAULT_TRACE_LIMIT)))
 
     def copy(self) -> 'MarkerConfig':
@@ -277,17 +305,19 @@ def _locate(marker: Marker, trace: Trace) -> Tuple[Optional[float], Optional[flo
     x, y = _clean(trace.x, trace.y)
     if x.size == 0:
         return None, None
+    k = _scale(marker)                  # traces are in displayed units
     if marker.kind == 'point':
         if marker.x is None:
             return None, None
+        at = float(marker.x) / k
         order = np.argsort(x)
-        value = value_at(x[order], y[order], float(marker.x))
-        return (float(marker.x), float(value)) if value is not None else (None, None)
+        value = value_at(x[order], y[order], at)
+        return (at, float(value)) if value is not None else (None, None)
     inside = np.ones(x.shape, dtype=bool)
     if marker.x_min is not None:
-        inside &= x >= marker.x_min
+        inside &= x >= marker.x_min / k
     if marker.x_max is not None:
-        inside &= x <= marker.x_max
+        inside &= x <= marker.x_max / k
     if not inside.any():
         return None, None
     xs, ys = x[inside], y[inside]
@@ -355,7 +385,7 @@ def readout_rows(readings: Sequence[Reading], x_axis: str) -> List[List[str]]:
     Rows for the readout table: marker, trace, reading, position, value,
     delta position, delta value. A beam analysis gives one row per quantity.
     """
-    unit = X_UNITS.get(x_axis, '')
+    unit = x_unit_text(x_axis)
     rows = []
     for r in readings:
         if not r.marker.readout:

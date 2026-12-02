@@ -293,6 +293,25 @@ class PlotWidget(QWidget):
         self.current_plot_format = '1d_cut'
         self.current_colorbar = None
 
+    def frequency_unit_changed(self):
+        """
+        Redraw after the frequency unit changed (units.set_frequency_unit):
+        remembered limits of the views against frequency were in the old
+        unit, so they are dropped.
+        """
+        for key in list(self.current_matplotlib_limits) + list(self.axis_limits_memory):
+            if get_view(key.split(':')[0]).x_axis == 'frequency':
+                self.current_matplotlib_limits.pop(key, None)
+                self.axis_limits_memory.pop(key, None)
+        view = get_view(self.current_plot_format)
+        if view.x_axis == 'frequency':
+            self.restore_axis_limits(self.current_limits_key)
+        self.cursors.set_x_axis(view.x_axis)
+        if self.markers_dialog is not None:
+            self.markers_dialog.set_config(self.marker_config)
+        if self.current_pattern is not None:
+            self.replot_current_data(preserve_limits=False)
+
     def detach_readouts(self) -> QWidget:
         """
         Take the readouts out from under the canvas and return them, for a
@@ -508,16 +527,18 @@ class PlotWidget(QWidget):
 
             # Statistics plot across phi cuts or frequencies against theta
             elif statistics_enabled and view.statistics:
-                # Determine statistic_over based on what's selected
-                if isinstance(phi_angles, list) and len(phi_angles) > 1:
-                    statistic_over = 'phi'
-                    freq_for_stats = frequencies if isinstance(frequencies, (int, float)) else frequencies[0]
-                elif isinstance(frequencies, list) and len(frequencies) > 1:
-                    statistic_over = 'frequency'
-                    freq_for_stats = None
+                # What the statistic is taken across: chosen in the View
+                # panel ('phi' or 'frequency'). Callers that do not say get
+                # the old rule: across cuts when several are selected, else
+                # across frequencies when several are, else across cuts.
+                statistic_over = (options or {}).get('statistic_over')
+                if statistic_over not in ('phi', 'frequency'):
+                    many_phi = isinstance(phi_angles, (list, tuple)) and len(phi_angles) > 1
+                    many_freq = isinstance(frequencies, (list, tuple)) and len(frequencies) > 1
+                    statistic_over = 'frequency' if (many_freq and not many_phi) else 'phi'
+                if statistic_over == 'frequency':
+                    freq_for_stats = frequencies        # across the selected frequencies
                 else:
-                    # Default to phi if only one of each is selected
-                    statistic_over = 'phi'
                     freq_for_stats = frequencies if isinstance(frequencies, (int, float)) else frequencies[0]
                 
                 # Pass the selected cuts through for statistic_over='phi' too,
@@ -1230,12 +1251,14 @@ class PlotWidget(QWidget):
         if not masks or not view.masks or not axes:
             return
         reports = []
+        from ..spec_mask import display_scale
+        scale = display_scale(view.x_axis)
         for ax in axes:
-            self._mask_artists += draw_masks(ax, masks)
+            self._mask_artists += draw_masks(ax, masks, scale=scale)
             traces = [(trace_name(line), line.get_xdata(), line.get_ydata())
                       for line in ax.get_lines() if trace_name(line) and line.get_visible()]
             panel = f"[{ax.get_title()}] " if len(axes) > 1 and ax.get_title() else ""
-            reports += [panel + line for line in mask_report(masks, traces, view.x_axis)]
+            reports += [panel + line for line in mask_report(masks, traces, view.x_axis, scale)]
         self._mask_text = "\n".join(reports)
 
     def _mask_context(self):
