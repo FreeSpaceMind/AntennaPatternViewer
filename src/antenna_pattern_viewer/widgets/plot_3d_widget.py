@@ -172,7 +172,13 @@ class Plot3DWidget(QWidget):
 
     def _redraw_if_visible(self):
         from PyQt6 import sip
-        if sip.isdeleted(self) or sip.isdeleted(self.status):
+        if sip.isdeleted(self):
+            return
+        # Keep the owning window alive across Matplotlib allocations: cyclic
+        # collection inside figure.clear() can otherwise destroy its children.
+        owner = self.window()
+        if sip.isdeleted(owner) or any(sip.isdeleted(w) for w in
+                                       (self.status, self.range_spin, self.cmap_combo, self.canvas)):
             return                      # the window is being torn down
         if not self._stale:
             return
