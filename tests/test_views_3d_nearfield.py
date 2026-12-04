@@ -37,30 +37,30 @@ class TestSurface:
         assert rng == (-180.0, 180.0)
 
 
-def settle(qapp, seconds=0.2):
-    """Let the 3D view's coalescing timer fire."""
-    import time
-    end = time.time() + seconds
-    while time.time() < end:
-        qapp.processEvents()
-        time.sleep(0.01)
+def wait_for_redraw(qtbot, widget):
+    """Wait for the coalescing timer and visible draw, independent of CI load."""
+    qtbot.waitUntil(
+        lambda: not widget._timer.isActive() and (not widget.isVisible() or not widget._stale),
+        timeout=5000,
+    )
 
 
 class TestPlot3DWidget:
-    def test_draws_and_follows_the_view(self, qapp, model):
+    def test_draws_and_follows_the_view(self, qapp, qtbot, model):
         from antenna_pattern_viewer.widgets.plot_3d_widget import Plot3DWidget
 
         widget = Plot3DWidget(model)
+        qtbot.addWidget(widget)
         widget.show()
         model.set_pattern(make_pattern(freqs=np.array([8e9, 10e9])))
-        settle(qapp)
+        wait_for_redraw(qtbot, widget)
         ax = widget.figure.axes[0]
         assert ax.name == '3d' and ax.collections            # a surface was drawn
         assert widget.current_colorbar is not None
         assert '8000.0 MHz' in ax.get_title()
 
         model.update_view_params({'selected_frequencies': [10e9], 'component': 'e_cx'})
-        settle(qapp)
+        wait_for_redraw(qtbot, widget)
         assert '10000.0 MHz' in widget.figure.axes[0].get_title()
         assert 'e_cx' in widget.figure.axes[0].get_title()
 
@@ -138,36 +138,43 @@ class TestFigureTools:
 
 
 class TestPlot3DPerformance:
-    def test_hidden_view_does_not_draw_until_shown(self, qapp, model):
+    def test_hidden_view_does_not_draw_until_shown(self, qapp, qtbot, model):
         from antenna_pattern_viewer.widgets.plot_3d_widget import Plot3DWidget
 
-        widget = Plot3DWidget(model)                 # never shown
+        widget = Plot3DWidget(model)
+        qtbot.addWidget(widget)                 # still hidden
         draws = []
         original = widget.update_plot
         widget.update_plot = lambda: (draws.append(1), original())[1]
         model.set_pattern(make_pattern(freqs=np.array([8e9, 10e9])))
         for f in (8e9, 10e9, 8e9):
             model.update_view_params({'selected_frequencies': [f]})
-        settle(qapp)
+        wait_for_redraw(qtbot, widget)
         assert draws == [] and widget._stale
         widget.show()
-        settle(qapp)
+        wait_for_redraw(qtbot, widget)
         assert draws == [1] and not widget._stale
 
-    def test_bursts_coalesce_into_one_draw(self, qapp, model):
+    def test_bursts_coalesce_into_one_draw(self, qapp, qtbot, model):
         from antenna_pattern_viewer.widgets.plot_3d_widget import Plot3DWidget
 
         widget = Plot3DWidget(model)
+        qtbot.addWidget(widget)
         widget.show()
         model.set_pattern(make_pattern())
-        settle(qapp)
+        wait_for_redraw(qtbot, widget)
         draws = []
         original = widget.update_plot
         widget.update_plot = lambda: (draws.append(1), original())[1]
-        for f in (8e9, 10e9, 8e9, 10e9):
-            model.update_view_params({'selected_frequencies': [f]})
-        settle(qapp)
-        assert draws == [1]
+        bursts = ((8e9, 10e9, 8e9, 10e9), (10e9, 8e9, 10e9, 8e9))
+        for expected_draws, frequencies in enumerate(bursts, start=1):
+            for f in frequencies:
+                model.update_view_params({'selected_frequencies': [f]})
+            assert len(draws) == expected_draws - 1  # no synchronous draw per signal
+            assert widget._timer.isActive() and widget._stale
+            wait_for_redraw(qtbot, widget)
+            assert draws == [1] * expected_draws
+            assert f'{frequencies[-1] / 1e6:.1f} MHz' in widget.figure.axes[0].get_title()
 
     def test_surface_resolution_is_capped(self):
         from antenna_pattern_viewer.widgets.plot_3d_widget import MAX_FACETS, surface_stride
